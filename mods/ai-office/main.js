@@ -7,7 +7,7 @@ import { v_flex, h_flex } from "gpui-base";
 import * as fs from "fs/promises";
 import {
   spaces, agents, terminals, panes, theme, window, run, openOverlay, pickFolder, home, appHome, readTextFile, layout, props, setShared,
-  shared, nextCommand, knownAgents, keys, exec,
+  shared, nextCommand, knownAgents, keys, exec, settings,
 } from "herdr";
 import {
   SCALE, TICK_ACTIVE, TICK_INACTIVE, TICK_RUN, HALL_W, PART_W, LEFT_PASS, Office, roomsOf, fitFloor, drawables,
@@ -33,6 +33,10 @@ const pic = (path) => {
   return hires.has(big) ? big : path;
 };
 const MARGIN = 6; // フロアのまわりの余白
+// herdr-app のズーム（settings.json の zoom。cmd-+ などで変わる）。ここで書く長さ（論理 px）は herdr-app がズームをかけて
+// 描くが、on_size_change の大きさとマウスの座標（local_position）はズームをかけた後の窓の px で届く。これで割ってから
+// 論理 px と比べる（割らないと、ズームが 1 より大きいとき、フロアを実際より広いつもりで並べて、いつもはみ出す）
+const appZoom = () => Number(settings()?.zoom) || 1;
 const DRAG_START = 4; // 部屋を押したまま、これだけ（絵の px）動かしたらドラッグの始まり（それまではクリック）
 const META_MS = 10000; // model と effort を読み直す間隔
 const HIDDEN_MS = 1000; // 隠れている間は、この間隔で見えるようになったかだけ見る
@@ -318,7 +322,9 @@ export default class AiOffice extends View {
     this.presentKey = "";
     this.checkDocs(cx);
     cx.timer.every(DOCS_CHECK_MS, (cx) => this.checkDocs(cx));
-    this.width = 900; // フロアに使える幅と高さ（論理 px。on_size_change が来るまでは仮のもので、今の大きさで描く）
+    // フロアに使える幅と高さ（窓の px。on_size_change が届けたまま持ち、使うときに appZoom で割る。ズームだけが変わったときは
+    // 窓の px が同じで on_size_change が来ないので、先に割って持つと古いズームのままになる）。届くまでは仮のもので、今の大きさで描く
+    this.width = 900;
     this.height = 0;
     this.zoom = SCALE; // 今の倍率（floorNow。押した所を絵の座標にするとき）
     this.last = Date.now();
@@ -500,8 +506,9 @@ export default class AiOffice extends View {
     }
     const { rooms, info, open } = gather(this.meta, this.codexDefaults, this.present, this.agentKeys);
     this.open = open;
-    // 窓に合わせた大きさと並び（広ければ 1.5 倍・2 倍）
-    const floor = fitFloor(rooms, this.width / SCALE - 2 * MARGIN, this.height / SCALE - 2 * MARGIN);
+    // 窓に合わせた大きさと並び（広ければ 1.5 倍・2 倍）。窓の px をズームで割って論理 px にしてから、絵の px にする
+    const z = appZoom();
+    const floor = fitFloor(rooms, this.width / z / SCALE - 2 * MARGIN, this.height / z / SCALE - 2 * MARGIN);
     this.zoom = scale = floor.zoom;
     const placed = floor.rooms.filter((r) => !r.newRoom);
     this.office.sync(placed, info);
@@ -605,7 +612,8 @@ export default class AiOffice extends View {
     const { placed } = state;
     this.office.tick(dt);
     // 描く絵（名前と位置）が前のコマと同じなら描き直さない。時計の針・窓の外（雨のコマも）・ツールチップの
-    // 東京の時刻（1 分ごと）が変わったときも描き直す
+    // 東京の時刻（1 分ごと）が変わったときも描き直す。herdr-app のズームだけが変わったときも（窓の px が同じなので
+    // on_size_change は来ないが、倍率と真ん中寄せが変わる）
     const place = currentPlace();
     if (place.id !== this.placeId) { // 場所が変わった（どのコピーで選んでも）: その場所の天気をすぐ取りにいく
       this.placeId = place.id;
@@ -615,7 +623,7 @@ export default class AiOffice extends View {
     const { h, m } = clockHands(clock.min);
     const docs = placed.map((r) => r.docs.map((d) => d.path).join(",")).join("/") // 壁のホワイトボード（items にない）
       + `|${[...this.open].join(",")}`; // 開いているタブの人（明るくする。items の位置には出ない）
-    const sig = `${place.id}|${h}:${m}|${this.view().key}|${clock.text}|${docs}|` + this.items(placed)
+    const sig = `${appZoom()}|${place.id}|${h}:${m}|${this.view().key}|${clock.text}|${docs}|` + this.items(placed)
       .map((d) => `${d.img ?? d.text}+${d.over}+${d.books?.length ?? ""}@${d.x},${d.y}`).join(";");
     if (sig !== this.sig) {
       this.sig = sig;
@@ -638,8 +646,10 @@ export default class AiOffice extends View {
         where, message, count: this.error.count,
         first: new Date(this.error.first).toISOString(), at: new Date(now).toISOString(),
         stack: String(e?.stack ?? "").split("\n").slice(0, 8).join("\n"),
-        // そのときの様子: 倍率（2 がふつう。オフィスが広いと 3・4）、フロアに使える大きさ、右のターミナルを隠しているか
-        zoom: scale, width: Math.round(this.width), height: Math.round(this.height),
+        // そのときの様子: 倍率（2 がふつう。オフィスが広いと 3・4）、herdr-app のズーム、フロアに使える大きさ（論理 px）、
+        // 右のターミナルを隠しているか
+        zoom: scale, appZoom: appZoom(),
+        width: Math.round(this.width / appZoom()), height: Math.round(this.height / appZoom()),
         terminalHidden: Boolean(pathTo(layout(), TERMINAL_BLOCK)?.at(-1)?.hidden),
         tick: this.office?.t ?? null, people: this.office?.chars?.size ?? null,
       });
@@ -1005,11 +1015,12 @@ export default class AiOffice extends View {
   }
 
   // ---- 部屋をドラッグして順番を変える（herdr のスペースの順番。左のスペースの一覧と同じ space.move） ----
-  // 座標はフロアの左上からの論理 px（e.local_position）。部屋の中のボタンを押したときはフロアに届かない
+  // 座標はフロアの左上からの窓の px（e.local_position。ズームをかけた後）。部屋の中のボタンを押したときはフロアに届かない
 
-  // フロアの点（論理 px）→ 絵の座標
+  // フロアの点（窓の px）→ 絵の座標（ズームで割って論理 px にし、倍率で割る）
   floorPoint(p) {
-    return { x: p.x / this.zoom, y: p.y / this.zoom };
+    const k = this.zoom * appZoom();
+    return { x: p.x / k, y: p.y / k };
   }
 
   // 部屋の奥の壁（名札の並ぶ帯）の上の点なら、その部屋（つかめるのは壁だけ。床までつかめると、どこを押しても
@@ -1203,15 +1214,15 @@ export default class AiOffice extends View {
           .on_click(() => this.langMenu())
           .child(svg("mods/ai-office/globe.svg").size(13))))
       .child(div().id("scroll").flex_1().min_h(0).overflow_scroll() // 細い列（Office ボタン）では横にも
-        .on_size_change((size, cx) => { // フロアに使える広さ。変わったら、入るいちばん大きい倍率で描き直す（floorNow）
+        .on_size_change((size, cx) => { // フロアに使える広さ（窓の px）。変わったら、入るいちばん大きい倍率で描き直す（floorNow）
           if (Math.abs(size.width - this.width) >= 1 || Math.abs(size.height - this.height) >= 1) {
             this.width = size.width;
             this.height = size.height;
             cx.notify();
           }
         })
-        // まわりの余白は倍率によらない。幅が余るときは真ん中に
-        .child(div().p(MARGIN * SCALE).pl(Math.max(MARGIN * SCALE, (this.width - floor.w * scale) / 2))
+        // まわりの余白は倍率によらない。幅が余るときは真ん中に（幅は窓の px なので、ズームで割って論理 px にしてから比べる）
+        .child(div().p(MARGIN * SCALE).pl(Math.max(MARGIN * SCALE, (this.width / appZoom() - floor.w * scale) / 2))
           .child(this.building(floor, this.items(placed), t, this.view()))));
   }
 }
