@@ -9,10 +9,14 @@
 // 本文を top だけ上にずらし、ホイールとキーで top を動かす。右の細いつまみも自前で描く。
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { theme, props, shared, home, readTextFile, closeOverlay } from "herdr";
+import { theme, props, shared, home, readTextFile, closeOverlay, settings } from "herdr";
 
 const RELOAD_MS = 2000;
 const LINE = 40; // ↑↓ で動かす量（px）
+// herdr-app のズーム（settings.json の zoom）。on_size_change の高さとホイールの量は、ズームをかけた後の窓の px で届く。
+// これで割ってから、ここで書く長さ（本文のずらし・つまみ・LINE。論理 px）と比べる（割らないと、ズームが 1 より大きいとき、
+// 末尾を越えてスクロールでき、つまみも枠の下にはみ出す）
+const appZoom = () => Number(settings()?.zoom) || 1;
 const SIDE_W = 210; // 左の一覧の幅（何本もあるとき）
 const COLOR = { plan: "#c8774a", doc: "#4a7fd0" }; // 見出しと一覧の印の色（ホワイトボードの見出しの橙・青）
 
@@ -74,8 +78,8 @@ export default class DocsView extends View {
     this.text = null; // 選んでいるものの中身（null: 読めない・まだない）
     this.loaded = false; // 一度でも読みにいったか
     this.top = 0; // 本文をどれだけ上にずらしているか（px）
-    this.viewH = 0; // 見える枠の高さ
-    this.bodyH = 0; // 本文の高さ
+    this.viewH = 0; // 見える枠の高さ（論理 px。on_size_change の窓の px をズームで割ったもの）
+    this.bodyH = 0; // 本文の高さ（同じく論理 px）
     this.handle = cx.focus_handle();
     this.handle.focus();
     this.load(cx);
@@ -173,12 +177,12 @@ export default class DocsView extends View {
     const hint = this.docs.length > 1 ? T.hintMany : T.hintOne;
     const title = !doc ? "" : doc.kind === "plan" ? T.planOf(doc.who) : base(doc.path);
     const body = div().id("docs-view").flex_1().min_w(0).min_h(0).relative().overflow_hidden()
-      .on_size_change((size, cx) => this.measure(size.height, this.bodyH, cx))
-      .on_scroll_wheel((e, cx) => this.scrollTo(this.top - e.delta.y, cx))
+      .on_size_change((size, cx) => this.measure(size.height / appZoom(), this.bodyH, cx))
+      .on_scroll_wheel((e, cx) => this.scrollTo(this.top - e.delta.y / appZoom(), cx))
       .when(Boolean(message), (el) => el.child(div().px(16).py(10).text_size(12.5).text_color(t.dim).child(message)))
       .when(!message, (el) => el
         .child(div().absolute().left(0).right(0).top(-this.top).px(16).py(10)
-          .on_size_change((size, cx) => this.measure(this.viewH, size.height, cx))
+          .on_size_change((size, cx) => this.measure(this.viewH, size.height / appZoom(), cx))
           .child(TextView.markdown(`docs-body-${this.index}`, unquote(this.text)).selectable(true)))
         .when(max > 0, (el) => el.child(div().absolute().right(3).w(4).h(thumbH).rounded(2).bg(t.dim).opacity(0.6)
           .top((this.top / max) * (this.viewH - thumbH)))));
