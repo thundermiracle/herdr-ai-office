@@ -2,7 +2,7 @@
 
 [English](README.md) | 日本語
 
-[Herdr](https://herdr.dev)（herdr-app）のスペースを部屋に、AI エージェントをキャラクターにして、カイロソフト風のドット絵のオフィスで見せる mod とレイアウト。絵はすべてこのリポジトリで描いたオリジナル。
+[Herdr](https://herdr.dev)（herdr-app）のスペースを部屋に、AI エージェント（Claude Code、Codex など）をキャラクターにして、カイロソフト風のドット絵のオフィスで見せる mod とレイアウト。絵はすべてこのリポジトリで描いたオリジナル。
 
 ![見本の部屋 office-test と office-test-2（偽エージェント 10 人、モダンのテーマ）](preview.png)
 

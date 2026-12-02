@@ -1,10 +1,9 @@
 # AI Office
 
-Your Herdr spaces become rooms of a pixel-art office and your AI agents become characters at their desks. A character types while
-its agent works, walks to the library's bookshelf while it reads, raises a hand when it asks a question or waits for permission,
-shows a ✓ when it finishes and wanders when idle. Clicking a character shows that agent's real terminal, beside the office or over
-it. Plans and .md files the agents write hang on their room's whiteboard, the skills they can use stand on the bookshelf, and the
-wall clock and the view out of the window follow the time and weather of a city you pick.
+A Kairosoft-style pixel-art office: your spaces become rooms, and AI agents like Claude Code and Codex become characters at their
+desks. A character types while its agent works, goes to the library's bookshelf to read or use a skill, raises a hand for a
+question or permission, shows a ✓ when done and wanders when idle. Click one to open its real terminal. Plans and .md files hang
+on a whiteboard; the clock and window follow a city's time and weather. Modern or Japanese theme, English or 日本語.
 
 ![AI Office](preview.png)
 

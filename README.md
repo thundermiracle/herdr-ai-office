@@ -2,7 +2,7 @@
 
 English | [日本語](README.ja.md)
 
-A mod and layout for [Herdr](https://herdr.dev) (herdr-app) that shows your spaces as rooms and your AI agents as characters in a Kairosoft-style pixel-art office. All the art was drawn for this repository.
+A mod and layout for [Herdr](https://herdr.dev) (herdr-app) that shows your spaces as rooms and your AI agents (Claude Code, Codex and others) as characters in a Kairosoft-style pixel-art office. All the art was drawn for this repository.
 
 ![Sample rooms office-test and office-test-2 (10 fake agents, Modern theme)](preview.png)
 
