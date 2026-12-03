@@ -41,6 +41,13 @@ const DRAG_START = 4; // 部屋を押したまま、これだけ（絵の px）�
 const META_MS = 10000; // model と effort を読み直す間隔
 const HIDDEN_MS = 1000; // 隠れている間は、この間隔で見えるようになったかだけ見る
 const SKILLS_MS = 60000; // 使える skill を読み直す間隔（めったに変わらない）
+// ツールチップに出すキー（keys.json）を読み直す間隔。herdr の keys() は、呼ぶたびに herdr-app が keys.json をディスクから
+// 同期で読む（UI のスレッドで）。ファイルを開くのは、セキュリティのソフトが開く操作を確かめる Mac などでは 100ms を
+// 超えることもあり（1 秒を超えたこともある）、描き直しの期限（50ms）もコマ送りの期限（500ms）もその時間を含むので、
+// コマ送りや描き直しのたびには呼ばない
+const KEYS_MS = 30000;
+// コマ送りの拍で、次のコマの時刻をこれだけ早めに見る（タイマーが数 ms 早く来ても、1 拍待たずに進める）
+const FRAME_SLACK = 20;
 const DOCS_CHECK_MS = 3000; // ホワイトボードに載せる .md が今読めるかを調べ直す間隔
 // 右下の通知のスイッチ（上の帯の「通知」）: shared に置き、"off" なら ai-office-toast が通知を出さない（ない・"on" なら出す）。
 // 効くのは、レイアウトのいちばん外側の "toast" が ai-office-toast のレイアウト（ai-office など）だけ
@@ -342,6 +349,11 @@ export default class AiOffice extends View {
     cx.timer.every(SKILLS_MS, (cx) => { // 読めなかったときだけ試し直す（失敗は覚えられない）
       if (!this.agentKeys.size) this.loadAgentKeys(cx);
     });
+    this.shortcuts = { close: null, reopen: null }; // ツールチップに出すキー（loadShortcuts。KEYS_MS ごとに読み直す）
+    // 初めの 1 回も init の中では読まない（init にもタイマーと同じ 500ms の期限があり、keys() が遅いと init ごと打ち切られて、
+    // コマ送りが始まらない）。init の後に 1 回きりのタイマーで読む（打ち切られても、KEYS_MS 後に読み直す）
+    cx.timer.after(0, (cx) => this.loadShortcuts(cx));
+    cx.timer.every(KEYS_MS, (cx) => this.loadShortcuts(cx));
     this.weatherTried = 0;
     this.weatherFor = null; // 最後に天気を取りにいった場所（場所が変わったら、待たずに取る）
     this.placeId = currentPlace().id;
@@ -380,7 +392,21 @@ export default class AiOffice extends View {
         cx.notify();
       }
     });
-    this.schedule(cx);
+    this.startFrames(cx);
+  }
+
+  // ツールチップに出すキー: 重ねて出したターミナルを閉じるキーと、最後に開いた人をもう一度開くキー（keys.json）。
+  // 変わったら描き直す。読めなければ前のまま
+  loadShortcuts(cx) {
+    try {
+      const bindings = keys();
+      const next = { close: closeKeyOf(bindings), reopen: reopenKeyOf(bindings) };
+      if (next.close === this.shortcuts.close && next.reopen === this.shortcuts.reopen) return;
+      this.shortcuts = next;
+      cx.notify();
+    } catch (e) {
+      console.log(`ai-office: keys.json のキーを読めなかった: ${e?.message ?? e}`);
+    }
   }
 
   // 選んだ場所の今の天気を、古くなったら（別の場所の天気なら、すぐ）取り直す。みんなが見る shared に置くので、ほかのコピーも
@@ -519,11 +545,9 @@ export default class AiOffice extends View {
   // ほかの部屋の手前の通路や廊下を歩く人も、正しく前後する
   items(placed) {
     const skills = this.shelfSkills();
-    const bindings = keys(); // ツールチップに出す、重ねたターミナルを閉じるキーと、最後に開いた人をもう一度開くキー（keys.json）
-    const shortcuts = { close: closeKeyOf(bindings), reopen: reopenKeyOf(bindings) };
     return [
       ...floorDrawables(this.office, skills),
-      ...placed.flatMap((r) => drawables(r, this.office, skills, shortcuts)
+      ...placed.flatMap((r) => drawables(r, this.office, skills, this.shortcuts)
         .map((d) => ({ ...d, id: `${r.id}-${d.id}`, x: d.x + r.ox, y: d.y + r.oy, z: d.z + r.oy }))),
     ].sort((a, b) => a.z - b.z);
   }
@@ -573,25 +597,47 @@ export default class AiOffice extends View {
   }
 
   // コマ送り: 1 本のタイマーで全員の位置とコマを進める。ネイティブの loop / transition は
-  // 約 30fps で窓全体を描き直す（1 つで CPU 約 20%）ので使わない。窓が後ろにあるときはゆっくり。
-  // 1 コマで例外が出ても、次のコマは必ず予約する（前は次を予約する前に例外が出ると、オフィス全体が止まったままになった）。
-  // 出た例外は failed が shared に残す
-  schedule(cx) {
-    let ms = TICK_ACTIVE;
-    try {
-      const fast = running(this.office) || doorsMoving(this.office); // 小走りか、自動ドアの開け閉め
-      ms = this.hidden() ? HIDDEN_MS : !window()?.active ? TICK_INACTIVE : fast ? TICK_RUN : TICK_ACTIVE;
-    } catch (e) {
-      this.failed("schedule", e);
-    }
-    cx.timer.after(ms, (cx) => {
+  // 約 30fps で窓全体を描き直す（1 つで CPU 約 20%）ので使わない。窓が後ろにあるときはゆっくり（pace）。
+  // herdr-app は、タイマーの 1 回の処理が実時間で 500ms を超えると、catch できない "interrupted" で打ち切る（try も finally も
+  // 効かない）。前は 1 コマの終わりに cx.timer.after で次のコマを予約していたので、打ち切られたコマで予約が途切れ、オフィス
+  // 全体が止まったままになった（天気など cx.timer.every のものは動き続けた）。every は打ち切られても次の拍が来るので、
+  // TICK_RUN ごとの拍で、次のコマの時刻（due）になっていれば 1 コマ進める。打ち切られても、なくすのはそのコマだけ。
+  // 出た例外は failed が shared に残す。打ち切りは catch できないので、コマの段階（stage。frame が進めるたびに書く）を
+  // 残しておき、次の拍でまだ残っていれば、そのコマは打ち切られたとして、どの段階だったかと窓の様子を failed で残す
+  startFrames(cx) {
+    this.due = 0;
+    this.stage = null; // コマの途中なら、その段階と、始めたときの窓の様子
+    cx.timer.every(TICK_RUN, (cx) => {
+      if (this.stage) {
+        const { at, visible, active } = this.stage;
+        this.stage = null;
+        this.failed("cut", new Error(`コマが途中（${at}）で打ち切られた`), { visible, active });
+      }
+      const now = Date.now();
+      if (now < this.due - FRAME_SLACK) return;
+      this.due = now + TICK_ACTIVE; // 先に決めておく（このコマが打ち切られても、次の拍ですぐやり直さない）
       try {
+        const win = window();
+        this.stage = { at: "start", visible: win ? win.visible !== false : true, active: win ? Boolean(win.active) : true };
         this.frame(cx);
+        this.due = now + this.pace();
       } catch (e) {
         this.failed("frame", e);
       }
-      this.schedule(cx);
+      this.stage = null;
     });
+  }
+
+  // コマの今の段階（打ち切られたときに、どこだったかを残す。startFrames）
+  reach(at) {
+    if (this.stage) this.stage.at = at;
+  }
+
+  // 次のコマまでの間: 隠れている間は見えたかを見るだけ。窓が後ろにあるときはゆっくり、小走りか自動ドアの開け閉めの間は細かく
+  pace() {
+    if (this.hidden()) return HIDDEN_MS;
+    if (!window()?.active) return TICK_INACTIVE;
+    return running(this.office) || doorsMoving(this.office) ? TICK_RUN : TICK_ACTIVE;
   }
 
   // 1 コマ。隠れている間は何もしない（見えたときの経過時間は dt の上限で切る）
@@ -607,10 +653,13 @@ export default class AiOffice extends View {
     const now = Date.now();
     const dt = Math.min(now - this.last, 1000); // スリープ明けに瞬間移動しないよう
     this.last = now;
+    this.reach("floor");
     const state = this.floorNow();
     if (!state) return; // テーマを読み終えるまで
     const { placed } = state;
+    this.reach("tick");
     this.office.tick(dt);
+    this.reach("view");
     // 描く絵（名前と位置）が前のコマと同じなら描き直さない。時計の針・窓の外（雨のコマも）・ツールチップの
     // 東京の時刻（1 分ごと）が変わったときも描き直す。herdr-app のズームだけが変わったときも（窓の px が同じなので
     // on_size_change は来ないが、倍率と真ん中寄せが変わる）
@@ -623,8 +672,11 @@ export default class AiOffice extends View {
     const { h, m } = clockHands(clock.min);
     const docs = placed.map((r) => r.docs.map((d) => d.path).join(",")).join("/") // 壁のホワイトボード（items にない）
       + `|${[...this.open].join(",")}`; // 開いているタブの人（明るくする。items の位置には出ない）
-    const sig = `${appZoom()}|${place.id}|${h}:${m}|${this.view().key}|${clock.text}|${docs}|` + this.items(placed)
+    const viewKey = this.view().key;
+    this.reach("items");
+    const sig = `${appZoom()}|${place.id}|${h}:${m}|${viewKey}|${clock.text}|${docs}|` + this.items(placed)
       .map((d) => `${d.img ?? d.text}+${d.over}+${d.books?.length ?? ""}@${d.x},${d.y}`).join(";");
+    this.reach("notify");
     if (sig !== this.sig) {
       this.sig = sig;
       cx.notify();
@@ -633,8 +685,9 @@ export default class AiOffice extends View {
 
   // コマ送りで出た例外を shared の ai-office.error に残す（オフィスが止まったときに、何が起きたかを後で読めるように）。
   // shared を書くと全部の mod が描き直すので、同じ例外は初めてのときと、続いていれば 1 分ごとにだけ書く（count が数）。
-  // ここで例外を出すと次のコマを予約できないので、何があっても投げない
-  failed(where, e) {
+  // extra は、ほかに残すそのときの様子（打ち切られたコマなら、窓が見えていたかと前にあったか）。
+  // ここで例外を出すと、コマ送りの拍が途中で終わる（次の拍が、打ち切られたコマと取り違える）ので、何があっても投げない
+  failed(where, e, extra = {}) {
     try {
       const message = String(e?.message ?? e);
       const now = Date.now();
@@ -652,6 +705,7 @@ export default class AiOffice extends View {
         width: Math.round(this.width / appZoom()), height: Math.round(this.height / appZoom()),
         terminalHidden: Boolean(pathTo(layout(), TERMINAL_BLOCK)?.at(-1)?.hidden),
         tick: this.office?.t ?? null, people: this.office?.chars?.size ?? null,
+        ...extra,
       });
     } catch {
       // 残せなくても、コマ送りは続ける
