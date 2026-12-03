@@ -4,7 +4,7 @@ English | [日本語](README.ja.md)
 
 A mod and layout for [Herdr](https://herdr.dev) (herdr-app) that shows your spaces as rooms and your AI agents (Claude Code, Codex and others) as characters in a Kairosoft-style pixel-art office. All the art was drawn for this repository.
 
-![Sample rooms office-test and office-test-2 (10 fake agents, Modern theme)](preview.png)
+![Sample rooms office-test and office-test-2 (10 fake agents, Modern theme)](docs/office.png)
 
 - <b>Characters act out their agent's state</b>: typing while it works, walking to the library's bookshelf while it looks things up, raising a hand for a question or permission, a ✓ when it's done, wandering around when it's idle
 - <b>Click a character to show that agent's terminal</b>. It's the real terminal, so you can talk to the agent right there
