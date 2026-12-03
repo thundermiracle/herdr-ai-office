@@ -126,6 +126,9 @@ every 15 minutes while the office is visible.
   shortcuts to it, so merge only these two keys and ask before replacing one in use.
 - Mods can't play animated GIF or WebP and can't import across mod folders. Keep the frame timer at 4 fps: 6 fps costs about 15%
   CPU in a side column. Herdr's CPU is about 5–8% while the office shows, about 1% while hidden.
+- Herdr reads a picture the first time it's drawn and draws nothing until it has, so a character vanishes for a frame on each
+  pose it hasn't shown yet. On every render, draw every pose of the looks and headbands in the office (and the hands and flame)
+  in an invisible 1 px box.
 - There is no `Intl` in mods, so time zones and summer time (US, EU and Australian rules) are computed by hand.
 - `setShared` re-renders every mod; `herdr-app check` runs with empty shared state (so it renders English).
 - A Herdr zoom other than 1 blurs the art. Only tested on macOS. Sub-agents (`hc run` terminals without a pane) aren't shown.

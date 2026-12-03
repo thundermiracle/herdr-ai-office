@@ -12,7 +12,7 @@ import {
 import {
   SCALE, TICK_ACTIVE, TICK_INACTIVE, TICK_RUN, HALL_W, PART_W, LEFT_PASS, Office, roomsOf, fitFloor, drawables,
   floorDrawables, running, doorsMoving, roomAt, dropTarget, useTheme, geometry, seatName, readTheme, addTheme, themeList, pngSize, plateText,
-  openAgents, withSilent, shownStatus, closeKeyOf, reopenKeyOf, overlayOpen,
+  openAgents, withSilent, shownStatus, closeKeyOf, reopenKeyOf, overlayOpen, preloadImages,
   clockHands, agentModel, parseCodexConfig, parseSkillFile, sortSkills, SKILL_SOURCES,
   PLACES, WEATHER_MS, TRIAL_WEATHER, defaultPlace, offsetAt, offsetLabel, placeAt, placeClock, weatherOf, parseWeather,
   windowView, windowTip, parseSkyCommand, LANGS, useLang, tr, placeName, inLang, langOf, languageOf,
@@ -676,6 +676,13 @@ export default class AiOffice extends View {
     return image(pic(`${IMG}/${d.over}.png`)).absolute().left(0).top(0).size_full();
   }
 
+  // 先に読み込んでおく絵（scene.js の preloadImages）を、描くときと同じ名前（pic）で、1 px の見えない箱に並べる。
+  // herdr-app が読み込んで持っておくので、ポーズが替わったコマにもキャラが描ける。読み終わったかは分からないので、毎回並べる
+  preload() {
+    return div().absolute().left(0).top(0).size(1).overflow_hidden().invisible()
+      .children(preloadImages(this.office).map((name) => image(pic(`${IMG}/${name}.png`)).absolute().size_full()));
+  }
+
   // ボタンの押下: 窓（mod.open）で開いたときに押した所から窓が動きださないよう止める。
   // フロアには届かないので、取り残された部屋のドラッグ（窓の外で離したなど）もここで捨てる
   hold(cx) {
@@ -1140,6 +1147,7 @@ export default class AiOffice extends View {
       .on_mouse_move((e, cx) => this.pointer(e, floor, cx))
       .on_mouse_up("left", (_e, cx) => this.drop(cx))
       .on_hover((hovered, cx) => { if (!hovered) this.leave(cx); })
+      .child(this.preload())
       .children(floorTiles)
       .child(div().absolute().left(0).top(0).w(px(HALL_W)).h(px(floor.h)).overflow_hidden().children(hallTiles))
       .child(this.wall(0, 0, HALL_W))

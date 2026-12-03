@@ -1402,6 +1402,30 @@ export function doorsMoving(office) {
   return false;
 }
 
+/** キャラのポーズ（img/char/<見た目>-<ポーズ>.png と img/band/<色>-<ポーズ>.png）。drawables が選ぶのはこのどれか。 */
+export const POSES = ["stand", "blink", "walk-l-0", "walk-l-1", "walk-r-0", "walk-r-1", "read-0", "read-1", "raise-0", "raise-1",
+  "sit-0", "sit-1", "sit-happy"];
+
+/**
+ * 先に読み込んでおく絵（img/ の下の名前）: 今いる人の見た目と鉢巻きの、全部のポーズ。座って打つ手と、炎も。
+ * herdr-app は絵を初めて描くときに読み込み、読み終わるまでは何も描かない。そのままだと、ポーズが初めて替わったコマ
+ * （向きを変える・立つ・手を挙げる）だけキャラが消える（鉢巻きは別の絵なので、ほかの人がもう使っていれば残る）。
+ * main.js がこれを見えない所に描いておき、替わる前に読み込ませる。
+ */
+export function preloadImages(office) {
+  const names = new Set();
+  for (const c of office.chars.values()) {
+    const { look, band, flame } = c.look;
+    for (const pose of POSES) {
+      names.add(`char/${look}-${pose}`);
+      if (band) names.add(`band/${band}-${pose}`);
+    }
+    if (flame) names.add("fx-flame-0").add("fx-flame-1");
+  }
+  if (names.size) for (const name of ["hands-a", "hands-b", "hands-rest"]) names.add(name);
+  return [...names];
+}
+
 /**
  * 1 つの部屋に描くもの（部屋の中の座標。廊下へ出ている人は x < 0）。奥から手前の順（z の小さい順）に並べて返す。
  * 1 つ 1 つ: { id, img, over?, books?, tile?, x, y, w, h, z, click?, right?, tip?, glow?, char?, owner? } か、

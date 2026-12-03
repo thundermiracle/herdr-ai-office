@@ -7,7 +7,7 @@ import {
   modelFamily, modelLabel, parseCodexConfig, parseSkillFile, planPath, roomOf, roomsOf, sameSkill, shelfBooks, sortSkills, SHELF,
   FRONT_Y, GLASS, geometry, useTheme, seatName, readTheme, addTheme, themeList, pngSize, isNoiseDoc, plateText, openAgents,
   DOOR_HOLD_MS, DOOR_MS, DOOR_SLIDE, doorsMoving, WINDOW_FRAMES, IMAGES, SILENT_MS, withSilent, shownStatus,
-  SCALE, NEW_ROOM_W, fitFloor, closeKeyOf, reopenKeyOf, overlayOpen, useLang, inLang,
+  SCALE, NEW_ROOM_W, fitFloor, closeKeyOf, reopenKeyOf, overlayOpen, useLang, inLang, POSES, preloadImages,
 } from "../mods/ai-office/scene.js";
 
 // これまでのテストは、画面の文を日本語で確かめる（英語は test/text.test.js）
@@ -710,6 +710,58 @@ describe("drawables", () => {
     expect(d.find((x) => x.id === "laptop-1")).toBeUndefined();
     expect(d.find((x) => x.id === "hire-1")?.img).toBe("hire-sign");
     expect(d.find((x) => x.id === "hire-0")).toBeUndefined();
+  });
+});
+
+describe("pictures read ahead", () => {
+  const IMG_DIR = new URL("../mods/ai-office/img/", import.meta.url).pathname;
+  const models = { t1: { model: "claude-opus-5-5", effort: "max" }, t2: { app: "codex", model: "gpt-6.1-sol", effort: "low" },
+    t3: { model: "claude-fable-5-2", effort: "high" } };
+
+  test("every look and headband has every pose, at each size", () => {
+    const looks = ["claude-opus", "claude-sonnet", "claude-haiku", "claude-fable", "codex", "other"];
+    const names = POSES.flatMap((pose) => [...looks.map((l) => `char/${l}-${pose}`), ...["blue", "white", "red"].map((b) => `band/${b}-${pose}`)]);
+    const missing = names.flatMap((n) => ["", "@6x", "@8x"].map((size) => `${n}${size}.png`)).filter((f) => !existsSync(`${IMG_DIR}${f}`));
+    expect(missing).toEqual([]);
+  });
+
+  test("every pose of each look and headband in the office, the hands and the flame; nothing for an empty office", () => {
+    const office = new Office(seeded(12));
+    expect(preloadImages(office)).toEqual([]);
+    const w = world({ t1: "working", t2: "working", t3: "idle" }, { models });
+    office.sync(w.rooms, w.info);
+    const names = preloadImages(office);
+    expect(names.length).toBe(3 * POSES.length + 2 * POSES.length + 2 + 3); // opus・codex・fable、赤と白の鉢巻き、炎、手
+    expect(names).toContain("char/codex-walk-l-1");
+    expect(names).toContain("band/red-raise-0");
+    expect(names).toContain("band/white-sit-happy");
+    expect(names).toContain("fx-flame-1");
+    expect(names).toContain("hands-rest");
+    expect(names.filter((n) => n.startsWith("band/blue-"))).toEqual([]); // 鉢巻きの色はいる人の分だけ
+  });
+
+  test("whatever a character turns into while it wanders, reads, raises a hand, types and finishes was read ahead", () => {
+    const office = new Office(seeded(13));
+    const seen = new Set();
+    const all = (status) => ({ t1: status, t2: status, t3: status });
+    for (const [statuses, acts] of [
+      [all("idle"), {}], [all("blocked"), {}], [all("working"), { t1: "read", t2: "read", t3: "read" }], [all("working"), {}], [all("done"), {}],
+    ]) {
+      const w = world(statuses, { acts, models });
+      office.sync(w.rooms, w.info);
+      for (let t = 0; t < 20000; t += 160) {
+        office.tick(160);
+        for (const d of drawables(w.rooms[0], office)) if (/^(char|hands|flame)-/.test(d.id)) seen.add(d.img).add(d.over);
+      }
+    }
+    seen.delete(null);
+    seen.delete(undefined);
+    const ahead = new Set(preloadImages(office));
+    expect([...seen].filter((n) => !ahead.has(n))).toEqual([]);
+    // 本当に向きを変え、読み、手を挙げ、座って打ち、終わった
+    for (const pose of ["walk-l-", "walk-r-", "read-", "raise-", "sit-0", "sit-happy"]) {
+      expect([...seen].some((n) => n.startsWith("char/") && n.includes(pose))).toBe(true);
+    }
   });
 });
 
