@@ -6,12 +6,13 @@ A mod and layout for [Herdr](https://herdr.dev) (herdr-app) that shows your spac
 
 ![Sample rooms office-test and office-test-2 (10 fake agents, Modern theme)](docs/office.png)
 
-- <b>Characters act out their agent's state</b>: typing while it works, walking to the library's bookshelf while it looks things up, raising a hand for a question or permission, a ✓ when it's done, wandering around when it's idle
+- <b>Characters act out their agent's state</b>: typing while it works, walking to the library's bookshelf while it looks things up, raising a hand for a question or permission, a ✓ and confetti when it's done, wandering around when it's idle
+- <b>Over the head you see what a Claude Code agent is doing</b>: a flame while it edits files or runs commands (a big one at max effort), a light bulb in plan mode; icons pop up too, blue for edits and green for commands
 - <b>Click a character to show that agent's terminal</b>. It's the real terminal, so you can talk to the agent right there
 - <b>Hire an agent</b> at a free seat, and <b>make a room</b> (space) with the "+ Room" door
 - <b>Plans and .md files the agents write</b> go up on their room's whiteboard
 - <b>Click the library's bookshelf to see the skills you can use</b>, and what each one says
-- <b>The wall clock and the view out of the window</b> follow the time and weather of a city you pick
+- <b>The wall clock, the view out of the window and the light in the rooms</b> follow the time and weather of a city you pick; at night the rooms go dark, except around the people at their desks
 - <b>English and Japanese</b>
 
 ## Install
@@ -43,7 +44,7 @@ herdr-app do layout.switch --name ai-office   # switch to the office layout (ctr
 
 ### The Claude Code hook
 
-The hook (`hook/claude-office-act.sh` in the mod) tells the office when Claude Code looks things up, uses a skill, writes a .md file or talks to another agent; without it, rooms, characters, typing, raised hands and ✓ still work. It's copied with the mod, so moving or deleting the repository doesn't break it.
+The hook (`hook/claude-office-act.sh` in the mod) tells the office when Claude Code looks things up, edits files, runs commands, is in plan mode, uses a skill, writes a .md file or talks to another agent; without it, rooms, characters, typing, raised hands and ✓ still work. It's copied with the mod, so moving or deleting the repository doesn't break it.
 
 ```sh
 bash ~/.config/herdr-app/mods/ai-office/hook/register.sh add      # register it (install.sh runs this too)

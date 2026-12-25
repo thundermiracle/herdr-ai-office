@@ -2,11 +2,11 @@
 # オフィスの見本: 偽エージェントのスペース「office-test」（7 人）・「office-test-2」（3 人）・名前のとても長い「office-test-3 …」
 # （2 人）を作る / 消す（AI は使わない）。
 # 使い方: scripts/demo.sh start | stop
-#   office-test: タイピング（opus・max で炎）・完了（✓、fable）・作業中に 20 秒ごとに herdr の skill を使い、資料室へ取りに行く（haiku）・
+#   office-test: 編集（opus・max で大きい火）・完了（✓、fable）・作業中に 20 秒ごとに herdr の skill を使い、資料室へ取りに行く（haiku）・
 #   質問（?、Codex。3 問を続けて聞き、最後に答えの確認）・うろうろ（タブ idle、sonnet）・全部を順に（cycle、ほかの AI）・
 #   30 秒ごとに office-test-2 の reviewer へ hc send で話しかけに行く（talks、Codex）の 7 人。
-#   office-test-2: 30 秒ごとに office-test の idle へ話しかけに行く（lead、opus）・プランを書いてタイピング（タブ reviewer、sonnet。
-#   壁にプランのホワイトボード、中身は scripts/sample-plan.md）・
+#   office-test-2: 30 秒ごとに office-test の idle へ話しかけに行く（lead、opus）・プランモードでプランを書く（タブ reviewer、sonnet。
+#   頭の上に電球、壁にプランのホワイトボード、中身は scripts/sample-plan.md）・
 #   30 秒ごとに同じ部屋の reviewer へ話しかけに行く（タブ designer、haiku）の 3 人。
 #   office-test-3 …: 名前がとても長い部屋（名札が「…」で切れる）。プランの人（opus）と、.md を 2 本書いた人（タブ writer、sonnet）の
 #   2 人で、ホワイトボードとダイアログの左の一覧を試す（書いたものは scripts/sample-docs/。ほかの部屋のものと重ならない）。

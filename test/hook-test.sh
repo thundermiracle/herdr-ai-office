@@ -140,6 +140,37 @@ plan_check "ExitPlanMode planFilePath -> plan" "$(pre ExitPlanMode '' '{"plan":"
 plan_check "sub-agent plan write is ignored" "$(write Write /repo/sub.md "$in_plan,\"agent_id\":\"a1\"")" /u/.claude/plans/b.md
 plan_check "SessionEnd clears the plan" "$(event SessionEnd)" ""
 
+# プランモード: JSON の permission_mode が plan の間は office.mode=plan（オフィスでは頭の上に電球）。プランを書き終えた
+# ExitPlanMode と、ほかのモードになったあとのツール・依頼、Stop・SessionEnd で消える
+# mode_check <説明> <JSON> <期待する office.mode> <期待する office.act> [期待する office.skill]
+mode_check() {
+  local name=$1 json=$2 want=$3 want_act=$4 want_skill=${5:-} start end ok=yes
+  start=$(now)
+  printf '%s' "$json" | HC_TERMINAL_ID="$term" TMPDIR="$tmp" sh -c "$hook" >"$tmp/out" 2>&1
+  end=$(now)
+  sleep 0.4
+  [ "$(label office.mode)" = "$want" ] && [ "$(label office.act)" = "$want_act" ] && [ "$(label office.skill)" = "$want_skill" ] \
+    && [ ! -s "$tmp/out" ] && [ $((end - start)) -lt 300 ] || ok=no
+  [ "$ok" = yes ] || fails=$((fails + 1))
+  printf '%-4s %-40s mode=%-7s act=%-7s skill=%-9s %4sms\n' "$ok" "$name" "'$(label office.mode)'" "'$(label office.act)'" \
+    "'$(label office.skill)'" $((end - start))
+}
+prompt_in() { prompt "$1" | jq -c --arg m "$2" '.permission_mode = $m'; } # prompt_in <依頼> <モード>
+mode_check "a prompt in plan mode -> plan" "$(prompt_in 'plan the login page' plan)" plan ""
+mode_check "Read in plan mode -> plan + read" "$(pre Read "$in_plan")" plan read
+mode_check "a sub-agent's tool keeps the mode and act" "$(pre Bash ',"permission_mode":"default","agent_id":"a1"')" plan read
+mode_check "a sub-agent without a mode keeps them too" "$(pre Grep ',"agent_id":"a1"')" plan read
+mode_check "Skill in plan mode -> plan + the skill" "$(pre Skill "$in_plan" '{"skill":"herdr"}')" plan read herdr
+mode_check "Bash in plan mode keeps the skill" "$(pre Bash "$in_plan")" plan run herdr
+mode_check "ExitPlanMode -> cleared" "$(pre ExitPlanMode "$in_plan" '{"plan":"# P"}')" "" "" herdr
+mode_check "Edit after the plan -> edit, no plan" "$(pre Edit ',"permission_mode":"acceptEdits"')" "" edit herdr
+mode_check "back in plan mode -> plan" "$(pre Grep "$in_plan")" plan read herdr
+mode_check "Stop clears it" "$(event Stop | jq -c '.permission_mode = "plan"')" "" ""
+mode_check "\"plan\" in the tool's input is not the mode" "$(pre Bash '' '{"command":"echo","mode":"plan"}')" "" run
+mode_check "the same tool in plan mode is a change" "$(pre Bash "$in_plan")" plan run
+mode_check "a prompt in another mode clears it" "$(prompt_in 'go ahead' default)" "" ""
+mode_check "SessionEnd clears it" "$(pre Read "$in_plan" >/dev/null; event SessionEnd)" "" ""
+
 # 書いた .md: プラン以外の .md を書く Write / Edit / MultiEdit は office.docs（新しい順に 8 本、改行で区切る）。
 # ~/.claude/ の中は入れない。セッションが変われば新しい一覧。SessionEnd で消える
 # doc_check <説明> <JSON> <期待する office.docs（改行で区切る）>

@@ -52,7 +52,7 @@ LOOKS = {
     "codex": {"hair": ("#3a3346", "#28222f", "#5d5572"), "shirt": ("#3fa7a3", "#2b7d7a"), "acc": "headphones"},
     "other": {"hair": ("#c3c4d2", "#9c9db0", "#e7e8f2"), "shirt": ("#8d6cc9", "#6a4fa6"), "acc": None},
 }
-# effort の鉢巻き（キャラに重ねる絵）。medium 青・high 白・xhigh と max 赤（max は作業中に炎も出す。scene.js の bandOf）
+# effort の鉢巻き（キャラに重ねる絵）。medium 青・high 白・xhigh と max 赤（max は編集中の火が大きい。scene.js の bandOf）
 BANDS = {"blue": ("#4a7fd0", "#33609f"), "white": ("#ffffff", "#d3d9e3"), "red": ("#e04545", "#a83232")}
 
 
@@ -375,40 +375,93 @@ def headband(body, head_pos):
     return s
 
 
-# 作業中の炎（effort max）。座った人の左右に 2 つ、2 コマ
+# 編集・コマンド中の火。席に着いた人の頭の上で燃える、2 コマ。下の 4〜5 行は頭の後ろに隠れる（scene.js の MARKS の lift）。
+# effort max の人は大きい火
 FLAME = [grid("""
-..y...
-..y...
-.yy...
-.yYy..
-.yYy..
-yYtYy.
-yYttYy
-yjttjy
-.jjjj.
-..jj..
+....y.....
+....yy..y.
+.y.yYy.yy.
+.yyYtYyYy.
+yYYtttYtYy
+yYtjjttjYy
+.ytjjjjty.
+..tjjjjt..
+...jjjj...
 """), grid("""
-...y..
-..yy..
-..yy..
-.yYy..
-.yYYy.
-.yYtYy
-yYttYy
-yjttjy
-.jjjj.
-..jj..
+.....y....
+.y..yy....
+.yy.yYy.y.
+.yYyYtYyy.
+yYtYtttYYy
+yYjttjjtYy
+.ytjjjjty.
+..tjjjjt..
+...jjjj...
+""")]
+FLAME_MAX = [grid("""
+.......y........
+.......yy.......
+...y..yYy....y..
+...yy.yYYy..yy..
+..yYy.yYtYy.yYy.
+..yYYyYttYyyYYy.
+.yYtYYtttYYYtYy.
+.yYttYttjtYttYYy
+yYYtttjjjttjtYy.
+yYttjjjjjjtjttYy
+yYtjjjjjjjjjjtYy
+.yttjjjjjjjjtty.
+.ytjjjjjjjjjjty.
+..tjjjjjjjjjjt..
+...tjjjjjjjjt...
+....jjjjjjjj....
+"""), grid("""
+........y.......
+..y....yy.......
+..yy...yYy..y...
+..yYy.yYYy.yy...
+.yYYy.yYtYyyYy..
+.yYtYyYttYyYYy..
+.yYtYYtttYYtYYy.
+yYYttYtjttYttYy.
+.yYtjttjjjtttYYy
+yYttjtjjjjjjttYy
+yYtjjjjjjjjjjtYy
+.yttjjjjjjjjtty.
+.ytjjjjjjjjjjty.
+..tjjjjjjjjjjt..
+...tjjjjjjjjt...
+....jjjjjjjj....
 """)]
 
 
-def flame(frame):
-    s = Sprite(28, 10).blit(FLAME[frame], 0, 0)
-    right = Sprite(6, 10).blit(FLAME[1 - frame], 0, 0).flipped()
-    for y in range(10):
-        for x in range(6):
-            if right.px[y][x] is not None:
-                s.put(22 + x, y, right.px[y][x])
-    return s
+def flame(frame, big=False):
+    rows = (FLAME_MAX if big else FLAME)[frame]
+    return Sprite(len(rows[0]), len(rows)).blit(rows, 0, 0)
+
+
+# プランモードの電球（頭の上。光る・消えるの 2 コマ）。光るコマには、まわりに光の線が出る
+BULB = grid("""
+..%%%..
+.%%%%%.
+%#%%%%%
+%#%%%%%
+%%%%%%%
+.%%%%%.
+..%%%..
+..zzz..
+..zzz..
+""")
+BULB_RAYS = [(6, 0), (1, 2), (11, 2), (0, 6), (12, 6)]
+
+
+def bulb(on):
+    s = Sprite(13, 13).blit(BULB, 3, 3).outline()
+    im = s.image(pal({"%": "#ffd84a" if on else "#d9c79a", "#": "#fffaf0"}))
+    if on:
+        for x, y in BULB_RAYS:
+            im.putpixel((x, y), (255, 216, 74, 255))
+    return im
 
 
 # ---- 家具 ----
@@ -609,6 +662,49 @@ oJJJJaJJJJo
 .ooJJJJJoo.
 ...ooooo...
 """)
+
+# 作業中に頭の上へ飛び出す丸いアイコン（9x9。scene.js の popKind）: 編集（青、< >）、コマンド（緑、>_）、
+# ほか（黄、ひらめきの !）と、ときどき鼻歌（桃、♪）
+POP = grid("""
+..ooooo..
+.o#####o.
+o#######o
+o#######o
+o#######o
+o#######o
+o#######o
+.o#####o.
+..ooooo..
+""")
+POPS = {
+    "edit": ("#4a7fd0", [".....", ".a.a.", "a...a", ".a.a.", "....."]),
+    "run": ("#3a9a5c", ["a....", ".a...", "a....", "..aaa", "....."]),
+    "idea": ("#e0a030", [".aaa.", ".aaa.", "..a..", ".....", "..a.."]),
+    "note": ("#d8649a", ["..aa.", "..a.a", "..a..", "aaa..", "aa..."]),
+}
+
+
+def pop(kind):
+    color, mark = POPS[kind]
+    return Sprite(9, 9).blit(POP, 0, 0).blit(mark, 2, 2).image(pal({"#": color}))
+
+
+# 机の左の端に置く電気スタンド。暗くなって、その部屋の誰かが席にいるときだけ、かさの下が光る（on）
+LAMP = grid("""
+..XXX...
+.xxxxx..
+%%%%%%%.
+...z....
+....z...
+....z...
+...z....
+..xxxx..
+""")
+
+
+def lamp(on):
+    return Sprite(10, 10).blit(LAMP, 1, 1).outline().image(pal({"%": "#ffe08a" if on else "#59688a"}))
+
 
 BUBBLE = grid("""
 .aaaaaaaaa.
@@ -1713,6 +1809,44 @@ def landmarks_preview():
     print(f"preview -> {path.relative_to(ROOT)}")
 
 
+# ---- 光と影（img/light/。床と壁のすぐ上に重ねる、透けた絵。scene.js の lights と drawables） ----
+SHADOW = (52, 28, 18)  # 影の色（こげ茶。黒だと床の木から浮く）
+# 窓から床に落ちる光の色と濃さ（時間帯ごと）
+BEAMS = {
+    "day": ((255, 246, 206), 0.46), "dawn": ((255, 196, 150), 0.5), "dusk": ((255, 158, 84), 0.52),
+    "twilight": ((120, 140, 220), 0.18), "night": ((150, 176, 255), 0.16),
+}
+BEAM_COVER = {"clear": 1.0, "cloudy": 0.7, "overcast": 0.3}  # 雲があるほど弱い
+BEAM_H = 54  # 壁の下から、手前のガラスの少し奥まで
+
+
+def blob(w, h, color, levels):
+    """楕円のぼかし。ドット絵になじむよう、なめらかでなく段（中心からの割合, 濃さ）で薄くする。"""
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    for y in range(h):
+        for x in range(w):
+            d = (((x + 0.5 - w / 2) / (w / 2)) ** 2 + ((y + 0.5 - h / 2) / (h / 2)) ** 2) ** 0.5
+            for r, a in levels:
+                if d <= r:
+                    im.putpixel((x, y), color + (round(a * 255),))
+                    break
+    return im
+
+
+def beam(phase, cover):
+    """窓の光: 2 枚のガラスの幅（13 ずつ、あいだの 2 は桟の影）で、左下へ斜めに落ち、先ほど薄い。"""
+    color, alpha = BEAMS[phase]
+    lean = (BEAM_H - 1) * 7 // 10
+    im = Image.new("RGBA", (lean + 28, BEAM_H), (0, 0, 0, 0))
+    for y in range(BEAM_H):
+        fade = 1.0 if y <= 26 else 0.7 if y <= 40 else 0.45
+        a = round(alpha * BEAM_COVER[cover] * fade * 255)
+        for x in range(28):
+            if x not in (13, 14):
+                im.putpixel((lean - y * 7 // 10 + x, y), color + (a,))
+    return im
+
+
 def up(im):
     return im.resize((im.width * SCALE, im.height * SCALE), Image.NEAREST)
 
@@ -1731,7 +1865,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     n = 0
     import shutil
-    for sub in ("char", "band", "sky", "view"):
+    for sub in ("char", "band", "sky", "view", "light"):
         shutil.rmtree(OUT / sub, ignore_errors=True)
     for name, look in LOOKS.items():
         (h, H, j), (c, C) = look["hair"], look["shirt"]
@@ -1753,7 +1887,24 @@ def main():
             n += 1
     for i in range(2):
         save(flame(i).image(pal()), f"fx-flame-{i}")
+        save(flame(i, big=True).image(pal()), f"fx-flame-max-{i}")
+        save(bulb(i == 0), f"bulb-{i}")
+        n += 3
+    for kind in POPS:
+        save(pop(kind), f"pop-{kind}")
         n += 1
+    save(lamp(False), "lamp")
+    save(lamp(True), "lamp-on")
+    # 光と影: 足元の影、植木の影、席の明かり、打っている PC の光、窓から落ちる光（時間帯 x 空模様）
+    save(blob(16, 5, SHADOW, ((0.72, 0.34), (1, 0.18))), "light/shadow")
+    save(blob(14, 4, SHADOW, ((0.72, 0.3), (1, 0.16))), "light/shadow-s")
+    save(blob(76, 58, (255, 206, 120), ((0.34, 0.42), (0.56, 0.3), (0.78, 0.18), (1, 0.09))), "light/glow")
+    save(blob(30, 22, (170, 220, 255), ((0.5, 0.3), (0.8, 0.18), (1, 0.08))), "light/glow-pc")
+    n += 6
+    for phase in BEAMS:
+        for cover in COVERS:
+            save(beam(phase, cover), f"light/beam-{phase}-{cover}")
+            n += 1
     p = pal()
     furniture = {
         "desk-l": desk_end(False), "desk-m": desk_mid(), "desk-r": desk_end(True),
@@ -1860,6 +2011,14 @@ def preview(p, furniture):
         im = free_chair if name == "chair-free" else window_view("day", "clear") if name == "window" else furniture[name].image(p)
         sheet.alpha_composite(im, (x, 62))
         x += im.width + 4
+    x = 210
+    for im in (lamp(False), lamp(True), *(pop(kind) for kind in POPS)):  # 家具の列の下: 電気スタンドと、飛び出すアイコン
+        sheet.alpha_composite(im, (x, 108))
+        x += im.width + 3
+    x = 210
+    for im in (bulb(True), bulb(False), flame(0).image(p), flame(0, big=True).image(p)):  # その下: 電球と、小さい火・大きい火
+        sheet.alpha_composite(im, (x, 122))
+        x += im.width + 3
 
     # 部屋の見本（既定の床と壁の絵で、手前の開いた部屋。テーマの glass が null のとき）: 幅 200、高さ 140。
     # 壁は高さ 36、奥の通路は足が y=54、机の奥の縁が y=74、手前の床は足が y=104..132
@@ -1878,8 +2037,8 @@ def preview(p, furniture):
     who = {0: ("claude-opus", "sit-0", "red", "hands-a"), 1: ("claude-fable", "sit-happy", None, "hands-rest")}
     for i in range(seats):
         cx = desk_x + 8 + i * 24 + 12
-        if i == 0:  # max で作業中: 炎
-            room.alpha_composite(flame(0).image(p), (cx - 14, back - 15))
+        if i == 0:  # max で編集中: 大きい火
+            room.alpha_composite(flame(0, big=True).image(p), (cx - 8, back - 29))
         room.alpha_composite(furniture["chair"].image(p) if i in who else free_chair, (cx - 7, back - 9))
         if i in who:
             name, pose, band, _ = who[i]

@@ -24,6 +24,23 @@ export const TALK_DEDUP_MS = 20000; // 受け取った側の出来事は、同�
 export const TALK_COLOR = "#e8b84a"; // 話しかけるときの札（送った文）の色
 // まだ状態を報告していない人（withSilent）が、席の後ろで待ってから手を挙げるまで。ふつうの起動は 1 秒もかからずに報告する
 export const SILENT_MS = 3000;
+// 席で打っている人の頭の上に飛び出すアイコン（img/pop-<popKind>.png）: 真上へ POP_RISE 上がって消える。次は POP_EVERY_MS と少し後
+export const POP_MS = 1750;
+export const POP_EVERY_MS = 2600;
+export const POP_RISE = 10;
+export const CHEER_MS = 1900; // 作業が終わったとき（✓）に、頭の上から舞う紙ふぶき
+const CHEER_PIECES = 20;
+const CHEER_COLORS = ["#e04545", "#ffcf4a", "#4a7fd0", "#3aa050", "#e58ab8"];
+// していることの印（headMark。どれも 2 コマ）: 編集・コマンド中の火（effort max は大きい火）と、プランモードの電球。
+// 絵の下の端は頭の絵の上の端より lift 上から始まる（火の下の数行は髪に隠れる）。札・吹き出し・アイコンは、このぶん上に出す
+export const MARKS = {
+  flame: { img: "fx-flame", w: 10, h: 9, lift: 5 },
+  flameMax: { img: "fx-flame-max", w: 16, h: 16, lift: 11 },
+  bulb: { img: "bulb", w: 13, h: 13, lift: 13 },
+};
+const SHADE = "#341c123d"; // 机と本棚の影
+// 時間帯ごとの、床と壁の暗さ（上に重ねる色。昼はそのまま）。家具と人には重ねないので、夜も見分けられる
+export const TINTS = { dawn: "#78466e1a", dusk: "#6e303c29", twilight: "#221e6861", night: "#14125c85" };
 
 // オフィスは 1 枚のフロア: 左に縦の廊下（一番上が資料室で、本棚はここに 1 つ）、その右に部屋をすき間なく並べる。
 // 部屋の形と、床・壁・ガラスなどの絵は、テーマで選ぶ。テーマは themes/<名前>/theme.json と PNG（人が足すものは
@@ -233,7 +250,7 @@ export function lookOf(app, model) {
   return "other";
 }
 
-/** effort の鉢巻きの色（img/band/<color>-<pose>.png）。low はなし。max は作業中に炎も出す（drawables）。 */
+/** effort の鉢巻きの色（img/band/<color>-<pose>.png）。low はなし。max は編集・コマンド中の火も大きい（headMark）。 */
 export function bandOf(effort) {
   return { medium: "blue", high: "white", xhigh: "red", max: "red" }[effort] ?? null;
 }
@@ -816,8 +833,12 @@ export class Office {
         c.origin = origin;
         c.seat = seat;
         c.roomRef = room;
+        // 作業が終わった（✓）: 席に着いていれば、紙ふぶき（effects）。初めから完了だった人には出さない
+        const before = c.info?.status;
+        if (a.status !== "done") c.cheer = false;
+        else if (before === "working" || before === "blocked") c.cheer = true;
         c.info = a;
-        c.look = { look: lookOf(a.app, a.model), band: bandOf(a.effort), flame: a.effort === "max" };
+        c.look = { look: lookOf(a.app, a.model), band: bandOf(a.effort) };
         // 出来事のラベル（フックが書く office.skill_at・office.talk_at・office.heard_at）: 値が変わったら出来事。
         // 初めて見た値は出来事にしない
         const happened = (key, value) => {
@@ -1078,7 +1099,39 @@ export class Office {
       }
     }
     if (GLASS && IMAGES.doorPanel && this.moveDoors(dt)) changed = true;
+    if (this.effects(dt)) changed = true;
     return changed;
+  }
+
+  /**
+   * 頭の上に出すものを進める: 席で打っている人（プランモードの人は電球が出ているので除く）のアイコン（c.pop = { kind, age }）と、終わった人の紙ふぶき（c.burst = { seed, age }）。
+   * 歩き方の乱数（rng）は使わない（出る間と種類は、アドレスと何回目かで決める）。何か出ていれば true
+   */
+  effects(dt) {
+    let any = false;
+    for (const c of this.chars.values()) {
+      if (c.burst && (c.burst.age += dt) >= CHEER_MS) c.burst = null;
+      if (!c.seated || c.behavior !== "done") c.burst = null;
+      else if (c.cheer) {
+        c.cheer = false;
+        c.burst = { seed: hash(`${c.address}@${this.clock}`), age: 0 };
+      }
+      if (c.pop && (c.pop.age += dt) >= POP_MS) c.pop = null;
+      if (!c.seated || c.behavior !== "type" || c.info.mode === "plan") {
+        c.pop = null;
+        c.popIn = undefined;
+      } else {
+        const r = hash(`${c.address}#${c.popCount ?? 0}`);
+        c.popIn = (c.popIn ?? r % POP_EVERY_MS) - dt; // 座ってから最初の 1 つまでは、人によってずらす
+        if (c.popIn <= 0) {
+          c.popCount = (c.popCount ?? 0) + 1;
+          c.popIn = POP_EVERY_MS + (r % 1600);
+          c.pop = { kind: popKind(c.info.act, r >>> 8), age: 0 };
+        }
+      }
+      if (c.pop || c.burst) any = true;
+    }
+    return any;
   }
 
   /**
@@ -1342,18 +1395,19 @@ export function parseWeather(json, fetchedAt) {
  * （テーマの WINDOW。WINDOW_FRAMES）。
  * ms は空の時刻、weather は weatherOf か null（晴れ）、
  * t はコマ送りの数。雨と雪は 2 コマに 1 回進む（雨のためだけに毎コマ描き直さない）。雷は 24 コマごとに 2 回光る。
- * key は絵が変わったかを見るため（同じなら描き直さない）。
+ * key は絵が変わったかを見るため（同じなら描き直さない）。phase と cover（空の絵と同じ）は、部屋の明るさ（lights）に使う。
  */
 export function windowView(ms, weather, t, place = TOKYO, frame = "window") {
   const phase = skyPhase(sunAt(ms, place));
   const fx = weather?.fx ?? null;
   const step = Math.floor(t / 2);
-  const layers = [`sky/${phase}-${weather?.cover ?? "clear"}`, `view/${place.id}-${phase}`];
+  const cover = weather?.cover ?? "clear";
+  const layers = [`sky/${phase}-${cover}`, `view/${place.id}-${phase}`];
   if (fx === "rain" || fx === "thunder") layers.push(`sky/rain-${step % RAIN_FRAMES}`);
   if (fx === "snow") layers.push(`sky/snow-${step % SNOW_FRAMES}`);
   if (fx === "thunder" && (t % 24 === 0 || t % 24 === 2)) layers.push("sky/flash");
   layers.push(frame);
-  return { phase, layers, key: layers.join("+") };
+  return { phase, cover, layers, key: layers.join("+") };
 }
 
 /**
@@ -1396,6 +1450,56 @@ export function running(office) {
   return false;
 }
 
+/** 誰かに紙ふぶきが舞っているか（その間は、小走りと同じく細かくコマを送る）。 */
+export function cheering(office) {
+  for (const c of office.chars.values()) if (c.burst) return true;
+  return false;
+}
+
+/**
+ * 頭の上に出し続ける印（MARKS の名前。なければ null）。プランモード（フックの office.mode）なら、席でも資料室でも電球。
+ * 席で編集かコマンド（office.act）の間は火で、effort max なら大きい火。調べ物・考え中と、フックのないエージェント（Codex など）は、
+ * 何をしているか分からないので出さない
+ */
+export function headMark({ mode, act, effort }, behavior) {
+  if (mode === "plan" && (behavior === "type" || behavior === "read")) return "bulb";
+  if (behavior !== "type" || (act !== "edit" && act !== "run")) return null;
+  return effort === "max" ? "flameMax" : "flame";
+}
+
+/**
+ * 打っている人から飛び出すアイコンの種類（img/pop-<種類>.png）。act はフックの office.act: 編集は edit（青）、コマンドは run（緑）。
+ * どちらでもない（考えている・フックのない Codex など）ならひらめき idea（黄）。10 回に 3 回は、ほかのもの（ひらめきか鼻歌 note）を
+ * 混ぜる。n は回ごとに変わる数
+ */
+export function popKind(act, n) {
+  const k = n % 10;
+  if (k >= 7) return k === 9 ? "note" : "idea";
+  return act === "edit" || act === "run" ? act : "idea";
+}
+
+/** 暗い時間帯か（窓の空の skyPhase で）。電気スタンドと席の明かりがつく。 */
+export function isDark(phase) {
+  return phase === "night" || phase === "twilight";
+}
+
+/**
+ * 床と壁のすぐ上、家具や人より奥に重ねる光（部屋の中の座標。main.js の lighting が描く）: 窓から床に落ちる光（時間帯と空模様
+ * ごとの絵。clip は描く高さで、手前のガラスまで）と、暗い時間帯は、席に着いている人のまわりの明かりと、打っている PC の光。
+ * 明かりは人の席と動きだけで決まるので、変わるときはキャラの絵も変わる（main.js の sig に入れなくてよい）
+ */
+export function lights(room, office, phase, cover = "clear") {
+  const out = [{ id: "beam", img: `light/beam-${phase}-${cover}`, x: room.w - 113, y: WALL_H, w: 65, h: 54,
+    clip: Math.min(54, (GLASS ? GLASS.y : BOX_H) - WALL_H) }];
+  if (!isDark(phase)) return out;
+  for (const c of office.chars.values()) {
+    if (c.room !== room.id || !c.seated) continue;
+    out.push({ id: `glow-${c.address}`, img: "light/glow", x: c.seat.cx - 38, y: BACK - 32, w: 76, h: 58 });
+    if (c.behavior === "type") out.push({ id: `glow-pc-${c.address}`, img: "light/glow-pc", x: c.seat.cx - 15, y: BACK - 22, w: 30, h: 22 });
+  }
+  return out;
+}
+
 /** 自動ドアが開け閉めの途中か（その間は、小走りと同じく細かくコマを送る）。 */
 export function doorsMoving(office) {
   for (const d of office.doors.values()) if (d.hold > 0 ? d.open < 1 : d.open > 0) return true;
@@ -1406,8 +1510,14 @@ export function doorsMoving(office) {
 export const POSES = ["stand", "blink", "walk-l-0", "walk-l-1", "walk-r-0", "walk-r-1", "read-0", "read-1", "raise-0", "raise-1",
   "sit-0", "sit-1", "sit-happy"];
 
+// 誰かいれば、途中で出てくる絵（見た目によらない）
+const SHARED_IMAGES = ["hands-a", "hands-b", "hands-rest", "pop-edit", "pop-run", "pop-idea", "pop-note", "lamp", "lamp-on",
+  ...Object.values(MARKS).flatMap(({ img }) => [`${img}-0`, `${img}-1`]),
+  "light/shadow", "light/glow", "light/glow-pc"];
+
 /**
- * 先に読み込んでおく絵（img/ の下の名前）: 今いる人の見た目と鉢巻きの、全部のポーズ。座って打つ手と、炎も。
+ * 先に読み込んでおく絵（img/ の下の名前）: 今いる人の見た目と鉢巻きの、全部のポーズ。座って打つ手と、頭の上の火・電球・
+ * 飛び出すアイコン、影と明かりも。
  * herdr-app は絵を初めて描くときに読み込み、読み終わるまでは何も描かない。そのままだと、ポーズが初めて替わったコマ
  * （向きを変える・立つ・手を挙げる）だけキャラが消える（鉢巻きは別の絵なので、ほかの人がもう使っていれば残る）。
  * main.js がこれを見えない所に描いておき、替わる前に読み込ませる。
@@ -1415,29 +1525,29 @@ export const POSES = ["stand", "blink", "walk-l-0", "walk-l-1", "walk-r-0", "wal
 export function preloadImages(office) {
   const names = new Set();
   for (const c of office.chars.values()) {
-    const { look, band, flame } = c.look;
+    const { look, band } = c.look;
     for (const pose of POSES) {
       names.add(`char/${look}-${pose}`);
       if (band) names.add(`band/${band}-${pose}`);
     }
-    if (flame) names.add("fx-flame-0").add("fx-flame-1");
   }
-  if (names.size) for (const name of ["hands-a", "hands-b", "hands-rest"]) names.add(name);
+  if (names.size) for (const name of SHARED_IMAGES) names.add(name);
   return [...names];
 }
 
 /**
  * 1 つの部屋に描くもの（部屋の中の座標。廊下へ出ている人は x < 0）。奥から手前の順（z の小さい順）に並べて返す。
  * 1 つ 1 つ: { id, img, over?, books?, tile?, x, y, w, h, z, click?, right?, tip?, glow?, char?, owner? } か、
- * 札 { id, text, color, x（中心）, y, z } か、机の名札 { id, plate（名前）, x, y, w, h, z, owner, click, tip }。
+ * 札 { id, text, color, x（中心）, y, z } か、机の名札 { id, plate（名前）, x, y, w, h, z, owner, click, tip } か、
+ * 色だけの四角 { id, fill（色）, x, y, w, h, z }（影と紙ふぶき）。
  * click と right は、左クリックと右クリックでする事（main.js の act）。owner はそのものの持ち主のエージェント（キャラ・PC・
  * 名札）。main.js は、どれかにマウスが乗ると、同じ持ち主のものを一緒に光らせる。
  * img と over（上に重ねる絵）は img/ の下の名前（.png なし）。books は本棚の上に描く本（shelfBooks、本棚の左上から）。
  * tile があれば、img（幅 tile）を w の幅まで横に並べる（ガラスの壁）。src があれば img/ でなくその絵（テーマの絵）。
  * skills は資料室の本棚の skill（札の色に使う）。shortcuts はツールチップに出すキー: close は重ねて出したターミナルを閉じる
- * キー（closeKeyOf）、reopen は最後に開いた人をもう一度開くキー（reopenKeyOf）。
+ * キー（closeKeyOf）、reopen は最後に開いた人をもう一度開くキー（reopenKeyOf）。phase は窓の空の時間帯（電気スタンドがつくか）。
  */
-export function drawables(room, office, skills = [], shortcuts = {}) {
+export function drawables(room, office, skills = [], shortcuts = {}, phase = "day") {
   const out = [];
   const add = (d) => out.push(d);
   const colorOf = (id) => SKILL_SOURCES[skills.find((x) => sameSkill(id, x.id))?.source]?.color ?? "#9aa4b4";
@@ -1458,6 +1568,7 @@ export function drawables(room, office, skills = [], shortcuts = {}) {
   // ツールチップの最後の行: 重ねたターミナルの閉じ方（Esc はエージェントに届くので、閉じるキーか ✕）と、最後に開いた人を
   // もう一度開くキー（keys.json にあれば）
   const shut = tr("shut", shortcuts.close, shortcuts.reopen);
+  add({ id: "plant-shadow", img: "light/shadow-s", x: room.w - 19, y: BACK + 18, w: 14, h: 4, z: 94.5 });
   add({ id: "plant", img: "plant", x: room.w - 18, y: BACK + 4, w: 12, h: 17, z: 95 });
   // ガラスの部屋（テーマの glass）の手前のガラスの壁と扉: 机・植木・部屋の中の人より手前、横の廊下を歩く人より奥。
   // ガラスはテーマの images.glass を横に並べる（tile）。扉の枠（images.door）は、通り道 LEFT_PASS を真ん中に 16 開けた
@@ -1478,6 +1589,11 @@ export function drawables(room, office, skills = [], shortcuts = {}) {
         z: z + 0.05 });
     }
   }
+  // 机の下の影（脚のあいだと、その先の 1 行）と、左の端の電気スタンド（暗い時間帯に、この部屋の誰かが席にいれば、つく）
+  add({ id: "desk-shadow", fill: SHADE, x: DESK_X + 1, y: BACK + 16, w: room.deskEnd - DESK_X - 2, h: 5, z: BACK + 14 });
+  add({ id: "desk-shadow-edge", fill: "#341c121f", x: DESK_X + 3, y: BACK + 21, w: room.deskEnd - DESK_X - 6, h: 1, z: BACK + 14 });
+  const lit = isDark(phase) && [...office.chars.values()].some((c) => c.room === room.id && c.seated);
+  add({ id: "lamp", img: lit ? "lamp-on" : "lamp", x: DESK_X - 1, y: BACK - 7, w: 10, h: 10, z: BACK + 15.4 });
   add({ id: "desk-l", img: "desk-l", ...art("desk-l"), x: DESK_X, y: BACK, w: 8, h: 21, z: BACK + 15 });
   for (const seat of room.seats) {
     add({ id: `desk-${seat.i}`, img: "desk-m", ...art("desk-m"), x: seat.segX, y: BACK, w: 24, h: 21, z: BACK + 15 });
@@ -1504,9 +1620,19 @@ export function drawables(room, office, skills = [], shortcuts = {}) {
   }
   add({ id: "desk-r", img: "desk-r", ...art("desk-r"), x: room.deskEnd - DESK_END, y: BACK, w: 8, h: 21, z: BACK + 15 });
 
+  // 頭の上の印（headMark）を、頭の真ん中 cx と頭の絵の上の端 y に合わせて足し、その上に積む高さを返す。話しかけられて答えている間は
+  // 吹き出しだけにする（火は燃えたまま）。電球はゆっくり（1 秒ごとに）ついたり消えたりする
+  const mark = (c, ph, cx, y, z) => {
+    const name = headMark(c.info, c.behavior);
+    if (!name || (name === "bulb" && answering.has(c.address))) return y;
+    const { img, w, h, lift } = MARKS[name];
+    const frame = (name === "bulb" ? Math.floor(ph / 4) : ph) % 2;
+    add({ id: `mark-${c.address}`, img: `${img}-${frame}`, x: cx - Math.floor(w / 2), y: y - lift, w, h, z });
+    return y - lift;
+  };
   for (const c of office.chars.values()) {
     if (c.room !== room.id) continue;
-    const { look, band, flame } = c.look;
+    const { look, band } = c.look;
     const ph = office.t + c.phase;
     const state = c.info.silent ? tr("silent") : c.info.status;
     const tip = [whoOf(c.info), state].filter(Boolean).join(" · ");
@@ -1519,14 +1645,22 @@ export function drawables(room, office, skills = [], shortcuts = {}) {
     };
     if (c.seated) {
       const pose = c.behavior === "done" ? "sit-happy" : ph % 8 < 6 ? "sit-0" : "sit-1";
-      if (flame && c.behavior === "type") {
-        add({ id: `flame-${c.address}`, img: `fx-flame-${ph % 2}`, x: c.seat.cx - 14, y: BACK - 15, w: 28, h: 10, z: BACK - 1.2 });
-      }
+      // 頭の上に出すもの: 印（火は頭のすぐ後ろ）、その上に札か吹き出し、飛び出すアイコン。top はそれを積む高さ
+      const top = mark(c, ph, c.seat.cx, BACK - 18, BACK - 1.2);
       person(pose, c.seat.cx - 9, BACK - 18, 18, BACK - 1);
-      if (answering.has(c.address) && c.behavior !== "done") talkBubble(c, c.seat.cx - 6, BACK - 31); // 話しかけられて答える
-      else if (c.behavior === "type" && c.info.skill) {
-        add({ id: `tag-${c.address}`, text: skillShort(c.info.skill), color: colorOf(c.info.skill), x: c.seat.cx, y: BACK - 28, z: 1001 });
+      const tagged = c.behavior === "type" && Boolean(c.info.skill);
+      if (answering.has(c.address) && c.behavior !== "done") talkBubble(c, c.seat.cx - 6, top - 13); // 話しかけられて答える
+      else {
+        if (tagged) {
+          add({ id: `tag-${c.address}`, text: skillShort(c.info.skill), color: colorOf(c.info.skill), x: c.seat.cx, y: top - 10, z: 1001 });
+        }
+        // アイコンは頭の真上へまっすぐ上がる。札があれば、その後ろから
+        if (c.pop) {
+          const rise = Math.floor((c.pop.age / POP_MS) * (POP_RISE + 1));
+          add({ id: `pop-${c.address}`, img: `pop-${c.pop.kind}`, x: c.seat.cx - 4, y: top - (tagged ? 10 : 8) - rise, w: 9, h: 9, z: 999 });
+        }
       }
+      if (c.burst) for (const piece of confetti(c.burst)) add({ ...piece, id: `${piece.id}-${c.address}`, x: c.seat.cx + piece.x, z: 999.5 });
       const hands = c.behavior === "done" ? "hands-rest" : ph % 2 ? "hands-a" : "hands-b";
       add({ id: `hands-${c.address}`, img: hands, x: c.seat.segX, y: BACK, w: 24, h: 6, z: BACK + 15.7 });
       if (c.behavior === "done") {
@@ -1542,6 +1676,8 @@ export function drawables(room, office, skills = [], shortcuts = {}) {
     else if (c.behavior === "raise") pose = `raise-${Math.floor(ph / 3) % 2}`;
     else if (c.behavior === "visit") pose = `walk-${c.facing}-0`; // 相手の方を向いて話す
     else pose = ph % 23 === 0 ? "blink" : "stand";
+    add({ id: `shadow-${c.address}`, img: "light/shadow", x: x - 8, y: y - 3, w: 16, h: 5, z: y - 0.5 });
+    const top = c.info.mode === "plan" ? mark(c, ph, x, y - 23, 999) : y - 23; // 電球は、資料室でも行き帰りでも出す（火は席だけ）
     person(pose, x - 9, y - 23, 24, y);
     // 話しかけた人の番: 送った文の札（文が分からなければ「…」の吹き出し）。相手の番: 相手に「…」の吹き出し
     if (talking(c) && turnOf(c) === 0) {
@@ -1551,7 +1687,7 @@ export function drawables(room, office, skills = [], shortcuts = {}) {
     if (answering.has(c.address) && c.behavior !== "raise" && !c.path.length) talkBubble(c, x - 6, y - 36);
     const reading = c.errand?.skill ?? c.info.skill;
     if (c.behavior === "read" && !c.path.length && reading) {
-      add({ id: `tag-${c.address}`, text: skillShort(reading), color: colorOf(reading), x, y: y - 33, z: 1001 });
+      add({ id: `tag-${c.address}`, text: skillShort(reading), color: colorOf(reading), x, y: top - 10, z: 1001 });
     }
     if (c.behavior === "raise" && !c.path.length) {
       // 質問の「?」はクリックで質問と選択肢を出す（ai-office-ask）。許可待ちの「!」は、キャラと同じくターミナルへ
@@ -1565,8 +1701,22 @@ export function drawables(room, office, skills = [], shortcuts = {}) {
   return out.sort((a, b) => a.z - b.z);
 }
 
+// 紙ふぶきの 1 枚ずつ（x は頭の真ん中から）: 頭の上から噴き上がり、左右に散って、机の手前の床まで落ちる。
+// 散り方は seed で決まる（同じ紙ふぶきは、どのコマでも同じ続きになる）
+function confetti({ seed, age }) {
+  const t = age / 1000;
+  return Array.from({ length: CHEER_PIECES }, (_, i) => {
+    const r = hash(`${seed}:${i}`);
+    const vx = ((r % 1000) / 1000 - 0.5) * 64;
+    const vy = -34 - (((r >>> 10) % 1000) / 1000) * 26;
+    const flat = (Math.floor(age / 250) + i) % 2; // ひらひらと裏返る
+    return { id: `confetti-${i}`, fill: CHEER_COLORS[i % CHEER_COLORS.length], x: Math.round(vx * t),
+      y: Math.min(BACK + 20, Math.round(BACK - 20 + vy * t + 30 * t * t)), w: flat ? 2 : 1, h: flat ? 1 : 2 };
+  });
+}
+
 /**
- * フロア全体に 1 つだけ描くもの（フロア全体の座標）: 資料室の本棚。1 冊 = 1 つの skill で、
+ * フロア全体に 1 つだけ描くもの（フロア全体の座標）: 資料室の本棚と、その影。1 冊 = 1 つの skill で、
  * 今読まれている skill の本は抜いておく。クリックで一覧。
  */
 export function floorDrawables(office, skills = []) {
@@ -1577,5 +1727,6 @@ export function floorDrawables(office, skills = []) {
   return [{ id: "shelf", img: "bookshelf-empty", x: SHELF.x, y: SHELF.y, w: 32, h: 42, z: 56,
     books: books.filter((b) => !reading.some((r) => sameSkill(r, b.skill.id))),
     click: { type: "skills" },
-    tip: tr("shelfTip", skills.length, more) }];
+    tip: tr("shelfTip", skills.length, more) },
+  { id: "shelf-shadow", fill: SHADE, x: SHELF.x + 1, y: SHELF.y + 42, w: 30, h: 3, z: 55 }];
 }

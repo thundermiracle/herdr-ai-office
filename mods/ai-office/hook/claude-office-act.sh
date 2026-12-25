@@ -1,6 +1,7 @@
 #!/bin/sh
 # Claude Code のフック: これから何をするかを、herdr-core のターミナルのラベルに書く。
 #   office.act:   read（調べ物。AI Office ではキャラクターが本棚へ行く）/ edit / run / 空
+#   office.mode: プランモードなら plan、ほかは空（フックの JSON の permission_mode。AI Office では頭の上に電球が出る）
 #   office.skill: このターンで使った skill（本棚でその本を読み、頭の上に名前の札が出る）
 #   office.skill_at: skill を使うたびに変わる値（秒-プロセス番号）。AI Office はこれが変わった出来事で、
 #                    キャラクターを資料室へ取りに行かせる（エージェントがすぐ次のツールに移っても、読んで戻ってくる）
@@ -25,6 +26,7 @@
 #   PreToolUse: Skill → read と、その skill。Read / Grep / Glob / LS / WebSearch / WebFetch / NotebookRead → read、
 #               Edit / Write / MultiEdit / NotebookEdit → edit、Bash → run（コマンドに hc send があれば話しかけ）、
 #               ほかのツール → act を消す（skill はそのまま）。
+#               プランモードなら office.mode を plan に（ExitPlanMode は、プランを書き終えたので消す）。
 #               プランモードで書く .md（プランモードで書けるのはプランのファイルだけ）と、~/.claude/plans/ の .md を書く
 #               Edit / Write / MultiEdit、ExitPlanMode の planFilePath → プラン。ほかの .md を書く Edit / Write / MultiEdit →
 #               書いた .md の一覧の先頭に（一覧はセッションごとに $TMPDIR に覚え、変わったときだけ書く）。Bash → コマンドに
@@ -33,12 +35,12 @@
 #               状態が変わっていたら、書いた .md の一覧の先頭に。変わっていないものは、ターンの終わりか、コマンドが始まってから
 #               60 秒まで待つ（並んで動いている Bash がまだ書いていないことがある）。読むだけのツールの前では確かめない（待たせないため）
 #   UserPromptSubmit: hc から届いた `<hc from="t3 名前">文</hc>` は話しかけられた出来事。/名前 で始まる依頼は、
-#               その skill を読む（read と skill）。ほかの依頼は act と skill を消す
-#   Stop: act と skill を消す。SessionEnd（終了・/clear）: act と skill とプランと書いた .md の一覧を消す
+#               その skill を読む（read と skill）。ほかの依頼は act と skill を消す。office.mode も、そのときのモードにする
+#   Stop: act と skill と mode を消す。SessionEnd（終了・/clear）: それと、プランと書いた .md の一覧を消す
 # herdr-app のターミナルの中（HC_TERMINAL_ID がある）だけで動く。サブエージェント（agent_id がある）は無視する。
 # PreToolUse はフックが終わるまでツールを待たせるので、hc は裏で走らせ、入出力をすべて閉じる
 # （閉じないと、hc が終わるまでフックが終わらない）。何も出力しない（出力は Claude Code への返事になる）。
-# 同じ値を続けて書かないよう、最後に書いた値（act|skill）を $TMPDIR に覚えておく。
+# 同じ値を続けて書かないよう、最後に書いた値（act|skill|mode）を $TMPDIR に覚えておく。
 [ -n "${HC_TERMINAL_ID:-}" ] || exit 0
 command -v jq >/dev/null 2>&1 && command -v hc >/dev/null 2>&1 || exit 0
 
@@ -69,9 +71,15 @@ tab=$(printf '\t')
 memo="${TMPDIR:-/tmp}/herdr-office-act-$(printf '%s' "$HC_TERMINAL_ID" | tr '/' '_')"
 prev=$(cat "$memo" 2>/dev/null)
 case "$prev" in
-  *"|"*) skill=${prev#*|} ;; # ほかのツールでは、使っている skill はそのまま
-  *) skill= ;;               # 前の版のメモ（act だけ）
+  *"|"*) # ほかのツールでは、使っている skill はそのまま
+    skill=${prev#*|}
+    skill=${skill%%|*} # 前の版のメモ（act|skill）には mode がない
+    ;;
+  *) skill= ;; # もっと前の版のメモ（act だけ）
 esac
+# 今のモード: プランモードなら plan。プランモードでなければ、jq を起こさずに済ませる
+mode=
+case "$input" in *'"plan"'*) [ "$(field .permission_mode)" = plan ] && mode=plan ;; esac
 
 event= # skill を使った出来事なら、その値（office.skill_at）
 talk=  # 話しかけた（相手<TAB>文）
@@ -96,7 +104,7 @@ case "$(field .hook_event_name)" in
         file=$(field .tool_input.file_path)
         case "$file" in
           *.md | *.markdown)
-            if [ "$(field .permission_mode)" = plan ]; then
+            if [ "$mode" = plan ]; then
               plan=$file
             else
               case "$file" in
@@ -112,6 +120,7 @@ case "$(field .hook_event_name)" in
         ;;
       ExitPlanMode)
         act=
+        mode=
         plan=$(field .tool_input.planFilePath)
         ;;
       Bash)
@@ -148,11 +157,13 @@ case "$(field .hook_event_name)" in
   Stop)
     act=
     skill=
+    mode=
     turn_end=1
     ;;
   SessionEnd)
     act=
     skill=
+    mode=
     turn_end=1
     ended=1
     ;;
@@ -256,12 +267,12 @@ EOF
   fi
 fi
 
-next="$act|$skill"
+next="$act|$skill|$mode"
 if [ -z "$event$talk$heard$plan$docs$ended" ] && [ -f "$memo" ] && [ "$prev" = "$next" ]; then
   exit 0 # 同じ値で、出来事でもない
 fi
 printf '%s' "$next" >"$memo"
-set -- "office.act=$act" "office.skill=$skill"
+set -- "office.act=$act" "office.skill=$skill" "office.mode=$mode"
 [ -n "$event" ] && set -- "$@" "office.skill_at=$event"
 if [ -n "$talk" ]; then
   set -- "$@" "office.talk=${talk%%"$tab"*}" "office.talk_at=$(date +%s)-$$" "office.talk_text=${talk#*"$tab"}"

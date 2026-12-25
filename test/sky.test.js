@@ -164,6 +164,12 @@ describe("windowView", () => {
     expect(windowView(noon, weatherOf(73), 6).layers).toEqual(["sky/day-overcast", "view/tokyo-day", "sky/snow-3", "window"]);
   });
 
+  test("the time of day and the clouds come along, for the light in the room", () => {
+    expect(windowView(noon, null, 0)).toMatchObject({ phase: "day", cover: "clear" });
+    expect(windowView(night, weatherOf(2), 0)).toMatchObject({ phase: "night", cover: "cloudy" });
+    expect(windowView(noon, weatherOf(63), 0)).toMatchObject({ phase: "day", cover: "overcast" });
+  });
+
   test("rain moves every other tick and loops; a clear sky does not change between ticks", () => {
     const rain = weatherOf(63);
     const frames = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((t) => windowView(noon, rain, t).layers[2]);

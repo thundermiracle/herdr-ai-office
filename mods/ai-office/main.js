@@ -12,7 +12,7 @@ import {
 import {
   SCALE, TICK_ACTIVE, TICK_INACTIVE, TICK_RUN, HALL_W, PART_W, LEFT_PASS, Office, roomsOf, fitFloor, drawables,
   floorDrawables, running, doorsMoving, roomAt, dropTarget, useTheme, geometry, seatName, readTheme, addTheme, themeList, pngSize, plateText,
-  openAgents, withSilent, shownStatus, closeKeyOf, reopenKeyOf, overlayOpen, preloadImages,
+  openAgents, withSilent, shownStatus, closeKeyOf, reopenKeyOf, overlayOpen, preloadImages, cheering, lights, TINTS,
   clockHands, agentModel, parseCodexConfig, parseSkillFile, sortSkills, SKILL_SOURCES,
   PLACES, WEATHER_MS, TRIAL_WEATHER, defaultPlace, offsetAt, offsetLabel, placeAt, placeClock, weatherOf, parseWeather,
   windowView, windowTip, parseSkyCommand, LANGS, useLang, tr, placeName, inLang, langOf, languageOf,
@@ -85,7 +85,8 @@ function gather(meta, codexDefaults, present, agentKeys) {
       model,
       effort,
       kind: t?.report?.kind ?? t?.status?.kind ?? null, // blocked のとき: permission / question
-      act: t?.labels?.["office.act"] || null, // フックが付ける（本棚へ行くか）
+      act: t?.labels?.["office.act"] || null, // フックが付ける（本棚へ行くか・頭の上に火を出すか）
+      mode: t?.labels?.["office.mode"] || null, // フックが付ける（プランモードなら "plan"。頭の上に電球を出す）
       skill: t?.labels?.["office.skill"] || null, // フックが付ける（このターンで使った skill）
       skillAt: t?.labels?.["office.skill_at"] || null, // skill を使うたびにフックが書く時刻（出来事として資料室へ行く）
       // hc send で話しかけた（フックが送った人に書く: 相手・時刻・文）と、話しかけられた（受け取った人に書く: 送った人・時刻・文）
@@ -516,14 +517,14 @@ export default class AiOffice extends View {
   }
 
   // 描くもの（フロア全体の座標）: 資料室の本棚と、各部屋のもの。奥から手前の順に並べるので、
-  // ほかの部屋の手前の通路や廊下を歩く人も、正しく前後する
-  items(placed) {
+  // ほかの部屋の手前の通路や廊下を歩く人も、正しく前後する。phase は窓の空の時間帯（view。暗ければ机の明かりがつく）
+  items(placed, phase) {
     const skills = this.shelfSkills();
     const bindings = keys(); // ツールチップに出す、重ねたターミナルを閉じるキーと、最後に開いた人をもう一度開くキー（keys.json）
     const shortcuts = { close: closeKeyOf(bindings), reopen: reopenKeyOf(bindings) };
     return [
       ...floorDrawables(this.office, skills),
-      ...placed.flatMap((r) => drawables(r, this.office, skills, shortcuts)
+      ...placed.flatMap((r) => drawables(r, this.office, skills, shortcuts, phase)
         .map((d) => ({ ...d, id: `${r.id}-${d.id}`, x: d.x + r.ox, y: d.y + r.oy, z: d.z + r.oy }))),
     ].sort((a, b) => a.z - b.z);
   }
@@ -579,7 +580,7 @@ export default class AiOffice extends View {
   schedule(cx) {
     let ms = TICK_ACTIVE;
     try {
-      const fast = running(this.office) || doorsMoving(this.office); // 小走りか、自動ドアの開け閉め
+      const fast = running(this.office) || doorsMoving(this.office) || cheering(this.office); // 小走り・自動ドアの開け閉め・紙ふぶき
       ms = this.hidden() ? HIDDEN_MS : !window()?.active ? TICK_INACTIVE : fast ? TICK_RUN : TICK_ACTIVE;
     } catch (e) {
       this.failed("schedule", e);
@@ -623,7 +624,8 @@ export default class AiOffice extends View {
     const { h, m } = clockHands(clock.min);
     const docs = placed.map((r) => r.docs.map((d) => d.path).join(",")).join("/") // 壁のホワイトボード（items にない）
       + `|${[...this.open].join(",")}`; // 開いているタブの人（明るくする。items の位置には出ない）
-    const sig = `${appZoom()}|${place.id}|${h}:${m}|${this.view().key}|${clock.text}|${docs}|` + this.items(placed)
+    const view = this.view();
+    const sig = `${appZoom()}|${place.id}|${h}:${m}|${view.key}|${clock.text}|${docs}|` + this.items(placed, view.phase)
       .map((d) => `${d.img ?? d.text}+${d.over}+${d.books?.length ?? ""}@${d.x},${d.y}`).join(";");
     if (sig !== this.sig) {
       this.sig = sig;
@@ -806,6 +808,7 @@ export default class AiOffice extends View {
   item(d) {
     if (d.text !== undefined) return this.tag(d);
     if (d.plate !== undefined) return this.nameplate(d);
+    if (d.fill) return this.box(d).bg(d.fill);
     if (d.tile) return this.tiled(d);
     return d.click ? this.button(d.id, d, (cx) => this.act(d.click, cx), d.tip) : this.sprite(d);
   }
@@ -954,13 +957,30 @@ export default class AiOffice extends View {
       tr("boardTip", plans, docs.length - plans));
   }
 
-  // 部屋の後ろのもの: 奥の壁、左の仕切り（ガラスの部屋: 隣とは壁、縦の廊下に面していればガラス）、壁の飾り（ホワイトボード・
-  // 窓・時計）と名札
+  // 光と影（床と奥の壁のすぐ上に重ねる。仕切り・壁の飾り・家具・人は、この上に描くので暗くならない）: 奥の壁の下の影、時間帯ごとの
+  // 暗さ（scene.js の TINTS）、部屋ごとの窓の光と席の明かり（lights）。view は窓の外（時間帯 phase と空模様 cover）
+  lighting(floor, view) {
+    const { WALL_H } = geometry();
+    const strip = (x, y, w, h, color) => this.box({ x, y, w, h }).bg(color);
+    const out = [{ ox: 0, oy: 0, w: HALL_W }, ...floor.rooms].flatMap(({ ox, oy, w }) => [ // 奥の壁（wall）のあるところ: 資料室と各部屋
+      strip(ox, oy + WALL_H, w, 1, "#3c201447"), strip(ox, oy + WALL_H + 1, w, 2, "#3c20141f")]);
+    if (TINTS[view.phase]) out.push(strip(0, 0, floor.w, floor.h, TINTS[view.phase]));
+    for (const r of floor.rooms) {
+      if (r.newRoom) continue;
+      for (const d of lights(r, this.office, view.phase, view.cover)) {
+        out.push(this.box({ x: d.x + r.ox, y: d.y + r.oy, w: d.w, h: d.clip ?? d.h }).overflow_hidden()
+          .child(this.sprite({ img: d.img, x: 0, y: 0, w: d.w, h: d.h })));
+      }
+    }
+    return out;
+  }
+
+  // 部屋の後ろのもの: 左の仕切り（ガラスの部屋: 隣とは壁、縦の廊下に面していればガラス）、壁の飾り（ホワイトボード・
+  // 窓・時計）と名札。奥の壁は、光と影（lighting）より先に building が描く
   roomBack(room, view) {
     const { ox, oy, w } = room;
     const { HALL_SIDE, DECOR_DY: dy } = geometry();
     return [
-      this.wall(ox, oy, w),
       ...(HALL_SIDE === "glass" && ox === HALL_W ? this.sideGlass(ox, oy) : [this.partition(ox, oy)]),
       ...(room.newRoom ? [] : [
         ...(room.docs.length ? [this.board(room)] : []),
@@ -1117,8 +1137,8 @@ export default class AiOffice extends View {
     ];
   }
 
-  // 1 枚のフロア: 部屋の床と廊下の床（ガラスの部屋は列ごとの横の廊下も）、資料室の奥の壁、各部屋の後ろのもの、描くもの、
-  // 選んでいる部屋の枠、ドラッグ中の印、外枠
+  // 1 枚のフロア: 部屋の床と廊下の床（ガラスの部屋は列ごとの横の廊下も）、資料室と各部屋の奥の壁、光と影、各部屋の後ろのもの、
+  // 描くもの、選んでいる部屋の枠、ドラッグ中の印、外枠
   building(floor, items, t, view) {
     const { ROOM_H, BOX_H, IMAGES } = geometry();
     const { floor: wood, hall, corridor } = IMAGES;
@@ -1151,6 +1171,8 @@ export default class AiOffice extends View {
       .children(floorTiles)
       .child(div().absolute().left(0).top(0).w(px(HALL_W)).h(px(floor.h)).overflow_hidden().children(hallTiles))
       .child(this.wall(0, 0, HALL_W))
+      .children(floor.rooms.map((r) => this.wall(r.ox, r.oy, r.w)))
+      .children(this.lighting(floor, view))
       .children(floor.rooms.flatMap((r) => this.roomBack(r, view)))
       .children(floor.rooms.filter((r) => r.newRoom).flatMap((r) => this.newRoom(r)))
       .children(items.map((d) => this.item(d)))
@@ -1182,6 +1204,7 @@ export default class AiOffice extends View {
     // 右のターミナル（ai-office レイアウトだけ）。隠すとオフィスが窓いっぱいになる。出し入れはレイアウトに覚えられ、再起動しても残る
     const terminal = pathTo(layout(), TERMINAL_BLOCK)?.at(-1) ?? null;
     const langAuto = !LANGS[shared(LANG)]; // 言語を選んでいない（OS に合わせる）
+    const view = this.view();
     return v_flex().id("root").size_full().bg(t.canvas).text_color(t.foreground)
       .on_mouse_up("left", (_e, cx) => { // フロアの外（上の帯など）で離した: 部屋のドラッグをやめる
         if (this.drag?.moved) cx.notify();
@@ -1231,6 +1254,6 @@ export default class AiOffice extends View {
         })
         // まわりの余白は倍率によらない。幅が余るときは真ん中に（幅は窓の px なので、ズームで割って論理 px にしてから比べる）
         .child(div().p(MARGIN * SCALE).pl(Math.max(MARGIN * SCALE, (this.width / appZoom() - floor.w * scale) / 2))
-          .child(this.building(floor, this.items(placed), t, this.view()))));
+          .child(this.building(floor, this.items(placed, view.phase), t, view))));
   }
 }

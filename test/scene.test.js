@@ -8,6 +8,7 @@ import {
   FRONT_Y, GLASS, geometry, useTheme, seatName, readTheme, addTheme, themeList, pngSize, isNoiseDoc, plateText, openAgents,
   DOOR_HOLD_MS, DOOR_MS, DOOR_SLIDE, doorsMoving, WINDOW_FRAMES, IMAGES, SILENT_MS, withSilent, shownStatus,
   SCALE, NEW_ROOM_W, fitFloor, closeKeyOf, reopenKeyOf, overlayOpen, useLang, inLang, POSES, preloadImages,
+  POP_MS, POP_RISE, CHEER_MS, MARKS, headMark, TINTS, popKind, cheering, lights, isDark,
 } from "../mods/ai-office/scene.js";
 
 // これまでのテストは、画面の文を日本語で確かめる（英語は test/text.test.js）
@@ -575,7 +576,7 @@ describe("Office", () => {
 });
 
 describe("drawables", () => {
-  test("the look follows the model, the headband the effort, and max effort burns while typing", () => {
+  test("the look follows the model, and the headband the effort", () => {
     const office = new Office(seeded(10));
     const w = world({ t1: "working", t2: "working", t3: "idle" }, {
       models: { t1: { model: "claude-opus-5-5", effort: "max" }, t2: { model: "claude-haiku-5-5", effort: "low" },
@@ -586,10 +587,8 @@ describe("drawables", () => {
     const get = (id) => d.find((x) => x.id === id);
     expect(get("char-t1").img).toMatch(/^char\/claude-opus-sit-[01]$/);
     expect(get("char-t1").over).toBe(get("char-t1").img.replace(/^char\/claude-opus-/, "band/red-")); // 同じポーズの鉢巻き
-    expect(get("flame-t1").img).toMatch(/^fx-flame-[01]$/);
     expect(get("char-t2").img).toMatch(/^char\/claude-haiku-sit-[01]$/);
     expect(get("char-t2").over).toBeNull(); // low は鉢巻きなし
-    expect(get("flame-t2")).toBeUndefined();
     expect(get("char-t3").img).toMatch(/^char\/claude-fable-(stand|blink)$/);
     expect(get("char-t3").over).toMatch(/^band\/white-(stand|blink)$/);
     expect(get("char-t1").tip).toContain("Opus 5.5 · max");
@@ -713,6 +712,265 @@ describe("drawables", () => {
   });
 });
 
+describe("light and shadow", () => {
+  const IMG_DIR = new URL("../mods/ai-office/img/", import.meta.url).pathname;
+  const PHASES = ["day", "dawn", "dusk", "twilight", "night"];
+
+  // t1 は席で打っている、t2 は席で完了、t3 は席を立っている
+  function threePeople() {
+    const office = new Office(seeded(14));
+    const w = world({ t1: "working", t2: "done", t3: "idle" });
+    office.sync(w.rooms, w.info);
+    return { office, room: w.rooms[0] };
+  }
+
+  test("someone standing has a shadow at the feet, just behind them; someone at the desk has none", () => {
+    const { office, room } = threePeople();
+    const d = drawables(room, office);
+    const get = (id) => d.find((x) => x.id === id);
+    const c = office.chars.get("t3");
+    expect(get("shadow-t3")).toMatchObject({ img: "light/shadow", x: Math.round(c.x) - 8, y: Math.round(c.y) - 3 });
+    expect(get("shadow-t3").z).toBeLessThan(get("char-t3").z);
+    expect(get("shadow-t1")).toBeUndefined();
+    expect(get("shadow-t2")).toBeUndefined();
+  });
+
+  test("the desk, the plant and the bookshelf have shadows, drawn behind them", () => {
+    const { office, room } = threePeople();
+    const d = drawables(room, office);
+    const at = (id) => d.findIndex((x) => x.id === id);
+    expect(d[at("desk-shadow")].fill).toMatch(/^#[0-9a-f]{8}$/);
+    expect(at("desk-shadow")).toBeLessThan(at("desk-0"));
+    expect(at("plant-shadow")).toBeLessThan(at("plant"));
+    const [shelf, shadow] = floorDrawables(office, []);
+    expect(shelf.id).toBe("shelf");
+    expect(shadow.y).toBe(SHELF.y + 42); // 本棚のすぐ下
+  });
+
+  test("the desk lamp is on only when it is dark out and someone sits at the desk", () => {
+    const { office, room } = threePeople();
+    const lamp = (r, o, phase) => drawables(r, o, [], {}, phase).find((x) => x.id === "lamp").img;
+    expect(PHASES.map((p) => lamp(room, office, p))).toEqual(["lamp", "lamp", "lamp", "lamp-on", "lamp-on"]);
+    expect(drawables(room, office).find((x) => x.id === "lamp").img).toBe("lamp"); // 時間帯を渡さなければ昼
+    const alone = new Office(seeded(14));
+    const w = world({ t3: "idle" });
+    alone.sync(w.rooms, w.info);
+    expect(lamp(w.rooms[0], alone, "night")).toBe("lamp"); // 席に誰もいない
+  });
+
+  test("the window lights the floor for the time and the clouds; after dark each seated person has a glow", () => {
+    const { office, room } = threePeople();
+    const ids = (phase) => lights(room, office, phase).map((x) => x.id);
+    expect(ids("day")).toEqual(["beam"]);
+    expect(ids("night")).toEqual(["beam", "glow-t1", "glow-pc-t1", "glow-t2"]); // PC の光は打っている人だけ
+    expect(ids("twilight")).toEqual(ids("night"));
+    expect(lights(room, office, "dusk", "cloudy")[0].img).toBe("light/beam-dusk-cloudy");
+    expect(PHASES.filter(isDark)).toEqual(["twilight", "night"]);
+    expect(TINTS.day).toBeUndefined(); // 昼は暗くしない
+    for (const p of PHASES.slice(1)) expect(TINTS[p]).toMatch(/^#[0-9a-f]{8}$/);
+  });
+
+  test("the light stays on the floor of the room: it stops at the glass wall in front", () => {
+    for (const theme of ["open", "modern", "classic"]) {
+      useTheme(theme);
+      try {
+        const { office, room } = threePeople();
+        const beam = lights(room, office, "day")[0];
+        const g = geometry();
+        expect(beam.y).toBe(g.WALL_H);
+        expect(beam.clip).toBeGreaterThan(40);
+        expect(beam.y + beam.clip).toBeLessThanOrEqual(g.GLASS ? g.GLASS.y : g.BOX_H);
+      } finally {
+        useTheme("open");
+      }
+    }
+  });
+
+  test("the picture of the light exists for every time of day and cloud cover, at each size", () => {
+    const names = PHASES.flatMap((p) => ["clear", "cloudy", "overcast"].map((c) => `light/beam-${p}-${c}`)).concat("light/shadow-s");
+    const missing = names.flatMap((n) => ["", "@6x", "@8x"].map((size) => `${n}${size}.png`)).filter((f) => !existsSync(`${IMG_DIR}${f}`));
+    expect(missing).toEqual([]);
+  });
+});
+
+describe("over the head: icons, the flame and confetti", () => {
+  // 決めた時間だけ進めて、そのあいだに描いたものを集める
+  function watch(office, room, ms, step = 125) {
+    const frames = [];
+    for (let t = 0; t < ms; t += step) {
+      office.tick(step);
+      frames.push(drawables(room, office));
+    }
+    return frames;
+  }
+  const kinds = (frames, address) => [...new Set(frames.flat().filter((d) => d.id === `pop-${address}`).map((d) => d.img))].sort();
+
+  test("typing people pop icons for what they do: blue for edits, green for commands, a spark when it isn't known", () => {
+    const office = new Office(seeded(15));
+    const w = world({ t1: "working", t2: "working", t3: "working", t4: "done", t5: "idle" }, { acts: { t1: "edit", t2: "run" } });
+    office.sync(w.rooms, w.info);
+    const frames = watch(office, w.rooms[0], 90000);
+    expect(kinds(frames, "t1")).toContain("pop-edit");
+    expect(kinds(frames, "t1")).not.toContain("pop-run");
+    expect(kinds(frames, "t2")).toContain("pop-run");
+    expect(kinds(frames, "t2")).not.toContain("pop-edit");
+    expect(kinds(frames, "t3")).toEqual(["pop-idea", "pop-note"]);
+    expect(kinds(frames, "t4")).toEqual([]); // 終わった人と、席を立っている人からは出ない
+    expect(kinds(frames, "t5")).toEqual([]);
+    expect([0, 6].map((n) => popKind("edit", n))).toEqual(["edit", "edit"]);
+    expect([7, 8, 9].map((n) => popKind("run", n))).toEqual(["idea", "idea", "note"]); // ときどき混ざる
+  });
+
+  test("an icon goes straight up from the top of the head and never beside the face", () => {
+    const office = new Office(seeded(16));
+    const w = world({ t1: "working" }, { acts: { t1: "edit" } });
+    office.sync(w.rooms, w.info);
+    const { cx } = w.rooms[0].seats[0];
+    const pops = watch(office, w.rooms[0], 30000).map((d) => d.find((x) => x.id === "pop-t1"));
+    const shown = pops.filter(Boolean);
+    expect(shown.length).toBeGreaterThan(20);
+    for (const p of shown) {
+      expect(p.x + 4).toBe(cx); // 9 px の絵の真ん中が、頭の真ん中
+      const top = BACK - 18 - MARKS.flame.lift; // 編集中なので、頭の上の火のさらに上
+      expect(p.y + p.h).toBeLessThanOrEqual(top + 1); // 輪郭の 1 px だけ重なる
+      expect(p.y).toBeGreaterThan(top - 8 - POP_RISE - 1);
+    }
+    const start = pops.findIndex(Boolean);
+    const one = pops.slice(start, start + Math.floor(POP_MS / 125));
+    expect(one.every((p, i) => i === 0 || p.y <= one[i - 1].y)).toBe(true); // 下がらない
+    expect(one.at(-1).y).toBeLessThan(one[0].y);
+  });
+
+  test("a flame while editing or running commands (a big one at max effort), a light bulb in plan mode, else nothing", () => {
+    for (const act of ["edit", "run"]) {
+      for (const effort of ["low", "medium", "high", "xhigh", null]) expect(headMark({ act, effort }, "type")).toBe("flame");
+      expect(headMark({ act, effort: "max" }, "type")).toBe("flameMax");
+      expect(headMark({ act, effort: "max", mode: "plan" }, "type")).toBe("bulb"); // プランモードなら、プランを書いていても電球
+    }
+    expect(headMark({ mode: "plan" }, "type")).toBe("bulb"); // 考えている間も
+    expect(headMark({ mode: "plan", act: "read" }, "read")).toBe("bulb"); // 資料室でも
+    expect(headMark({ act: "read" }, "read")).toBeNull();
+    expect(headMark({ effort: "max" }, "type")).toBeNull(); // 何をしているか分からない（考え中・フックのない Codex）
+    for (const behavior of ["done", "raise", "wander", "visit"]) {
+      expect(headMark({ mode: "plan", act: "edit", effort: "max" }, behavior)).toBeNull();
+    }
+  });
+
+  test("the flame burns on the head, behind the hair, and the tag and the icon go above it", () => {
+    const office = new Office(seeded(17));
+    const w = world({ t1: "working", t2: "working", t3: "working" }, { acts: { t1: "edit", t2: "run" },
+      models: { t1: { effort: "max", skill: "herdr" }, t2: { effort: "high", skill: "herdr" }, t3: { effort: "max", skill: "herdr" } } });
+    office.sync(w.rooms, w.info);
+    settle(office, 60000); // 資料室へ本を取りに行って、席に戻るまで
+    const d = drawables(w.rooms[0], office);
+    const get = (id) => d.find((x) => x.id === id);
+    const cx = (address) => office.chars.get(address).seat.cx;
+    const { flame, flameMax } = MARKS;
+    expect(get("mark-t1")).toMatchObject({ x: cx("t1") - flameMax.w / 2, y: BACK - 18 - flameMax.lift, w: flameMax.w, h: flameMax.h });
+    expect(get("mark-t1").img).toMatch(/^fx-flame-max-[01]$/);
+    expect(get("mark-t2")).toMatchObject({ x: cx("t2") - flame.w / 2, y: BACK - 18 - flame.lift, w: flame.w, h: flame.h });
+    expect(get("mark-t2").img).toMatch(/^fx-flame-[01]$/);
+    expect(get("mark-t3")).toBeUndefined();
+    expect(flameMax.w * flameMax.h).toBeGreaterThan(2 * flame.w * flame.h);
+    for (const address of ["t1", "t2"]) {
+      expect(get(`mark-${address}`).z).toBeLessThan(get(`char-${address}`).z); // 下の端は髪に隠れる
+      const { lift } = address === "t1" ? flameMax : flame;
+      expect(get(`tag-${address}`).y).toBe(get("tag-t3").y - lift);
+      const pop = watch(office, w.rooms[0], 20000).map((f) => f.find((x) => x.id === `pop-${address}`)).find(Boolean);
+      expect(pop.y + pop.h).toBeLessThanOrEqual(BACK - 17 - lift);
+    }
+  });
+
+  test("the light bulb shows at the desk and in the library, blinks slowly, and no icons pop meanwhile", () => {
+    const office = new Office(seeded(22));
+    const planning = { t1: { mode: "plan", effort: "max" }, t2: { mode: "plan" } };
+    const w = world({ t1: "working", t2: "working" }, { acts: { t1: "edit", t2: "read" }, models: planning });
+    const placed = layoutFloor(w.rooms, 1000).rooms.filter((r) => !r.newRoom);
+    office.sync(placed, w.info);
+    const { bulb } = MARKS;
+    const above = (d, address) => { // 電球の下の端が頭の絵の上の端にあり、真ん中がそろう
+      const mark = d.find((x) => x.id === `mark-${address}`);
+      const char = d.find((x) => x.id === `char-${address}`);
+      return mark.img.startsWith("bulb-") && mark.y + bulb.h === char.y && mark.x + 6 === char.x + 9;
+    };
+    const frames = watch(office, placed[0], 20000);
+    expect(frames.every((d) => above(d, "t1") && above(d, "t2"))).toBe(true); // 歩いている間も
+    expect(office.chars.get("t2").seated).toBe(false);
+    expect(frames.flat().some((d) => d.id.startsWith("pop-"))).toBe(false);
+    const lit = frames.map((d) => d.find((x) => x.id === "mark-t1").img);
+    expect([...new Set(lit)].sort()).toEqual(["bulb-0", "bulb-1"]);
+    const changes = lit.filter((img, i) => i > 0 && img !== lit[i - 1]).length;
+    expect(changes).toBeLessThan(lit.length / 3); // 毎コマではない
+    // 許可待ち（プランを見せて待っている）では消える
+    const asked = world({ t1: "blocked", t2: "done" }, { models: planning });
+    office.sync(layoutFloor(asked.rooms, 1000).rooms.filter((r) => !r.newRoom), asked.info);
+    settle(office);
+    expect(drawables(placed[0], office).some((d) => d.id.startsWith("mark-"))).toBe(false);
+  });
+
+  test("confetti flies once when someone finishes, behind the ✓, and is gone after a while", () => {
+    const office = new Office(seeded(18));
+    let w = world({ t1: "working", t2: "working" });
+    office.sync(w.rooms, w.info);
+    w = world({ t1: "done", t2: "working" });
+    office.sync(w.rooms, w.info);
+    expect(cheering(office)).toBe(false); // 次のコマから
+    const frames = watch(office, w.rooms[0], CHEER_MS + 1000);
+    const pieces = (f) => f.filter((d) => d.id.startsWith("confetti-"));
+    expect(pieces(frames[0]).length).toBe(20);
+    expect(pieces(frames[0]).every((d) => d.id.endsWith("-t1") && /^#[0-9a-f]{6}$/.test(d.fill))).toBe(true);
+    expect(frames[0].at(-1).id).toBe("bubble-t1");
+    expect(pieces(frames.at(-1))).toEqual([]);
+    expect(cheering(office)).toBe(false);
+    office.sync(w.rooms, w.info); // 完了のままでは、もう出ない
+    expect(watch(office, w.rooms[0], 3000).some((f) => pieces(f).length)).toBe(false);
+  });
+
+  test("no confetti for someone who was already done when the office opened, or who was idle", () => {
+    const office = new Office(seeded(19));
+    let w = world({ t1: "done", t2: "idle" });
+    office.sync(w.rooms, w.info);
+    office.tick(125);
+    expect(cheering(office)).toBe(false);
+    w = world({ t1: "done", t2: "done" });
+    office.sync(w.rooms, w.info);
+    for (let t = 0; t < 20000; t += 125) {
+      office.tick(125);
+      expect(cheering(office)).toBe(false);
+    }
+  });
+
+  test("someone who finishes away from the desk (blocked, standing) cheers after sitting down", () => {
+    const office = new Office(seeded(20));
+    let w = world({ t1: "blocked" });
+    office.sync(w.rooms, w.info);
+    settle(office);
+    expect(office.chars.get("t1").seated).toBe(false);
+    w = world({ t1: "done" });
+    office.sync(w.rooms, w.info);
+    let seatedAtStart = null;
+    for (let t = 0; t < 20000 && seatedAtStart === null; t += 125) {
+      office.tick(125);
+      if (cheering(office)) seatedAtStart = office.chars.get("t1").seated;
+    }
+    expect(seatedAtStart).toBe(true);
+  });
+
+  test("the icons and confetti do not use up the random numbers people walk with", () => {
+    let used = 0;
+    const next = seeded(21);
+    const office = new Office(() => { used++; return next(); });
+    let w = world({ t1: "working" }, { acts: { t1: "edit" } });
+    office.sync(w.rooms, w.info);
+    const before = used;
+    watch(office, w.rooms[0], 20000);
+    w = world({ t1: "done" });
+    office.sync(w.rooms, w.info);
+    watch(office, w.rooms[0], 3000);
+    expect(used).toBe(before);
+  });
+});
+
 describe("pictures read ahead", () => {
   const IMG_DIR = new URL("../mods/ai-office/img/", import.meta.url).pathname;
   const models = { t1: { model: "claude-opus-5-5", effort: "max" }, t2: { app: "codex", model: "gpt-6.1-sol", effort: "low" },
@@ -725,13 +983,16 @@ describe("pictures read ahead", () => {
     expect(missing).toEqual([]);
   });
 
-  test("every pose of each look and headband in the office, the hands and the flame; nothing for an empty office", () => {
+  test("every pose of each look and headband in the office, the hands and the marks; nothing for an empty office", () => {
     const office = new Office(seeded(12));
     expect(preloadImages(office)).toEqual([]);
     const w = world({ t1: "working", t2: "working", t3: "idle" }, { models });
     office.sync(w.rooms, w.info);
     const names = preloadImages(office);
-    expect(names.length).toBe(3 * POSES.length + 2 * POSES.length + 2 + 3); // opus・codex・fable、赤と白の鉢巻き、炎、手
+    // opus・codex・fable、赤と白の鉢巻き、手、飛び出すアイコン、電気スタンド、火・大きい火・電球、影と明かり
+    expect(names.length).toBe(3 * POSES.length + 2 * POSES.length + 3 + 4 + 2 + 6 + 3);
+    const missing = names.flatMap((n) => ["", "@6x", "@8x"].map((size) => `${n}${size}.png`)).filter((f) => !existsSync(`${IMG_DIR}${f}`));
+    expect(missing).toEqual([]);
     expect(names).toContain("char/codex-walk-l-1");
     expect(names).toContain("band/red-raise-0");
     expect(names).toContain("band/white-sit-happy");
@@ -745,13 +1006,13 @@ describe("pictures read ahead", () => {
     const seen = new Set();
     const all = (status) => ({ t1: status, t2: status, t3: status });
     for (const [statuses, acts] of [
-      [all("idle"), {}], [all("blocked"), {}], [all("working"), { t1: "read", t2: "read", t3: "read" }], [all("working"), {}], [all("done"), {}],
+      [all("idle"), {}], [all("blocked"), {}], [all("working"), { t1: "read", t2: "read", t3: "read" }], [all("working"), { t1: "edit", t2: "run", t3: "edit" }], [all("done"), {}],
     ]) {
       const w = world(statuses, { acts, models });
       office.sync(w.rooms, w.info);
       for (let t = 0; t < 20000; t += 160) {
         office.tick(160);
-        for (const d of drawables(w.rooms[0], office)) if (/^(char|hands|flame)-/.test(d.id)) seen.add(d.img).add(d.over);
+        for (const d of drawables(w.rooms[0], office)) if (/^(char|hands|mark|pop|shadow)-/.test(d.id)) seen.add(d.img).add(d.over);
       }
     }
     seen.delete(null);
@@ -762,6 +1023,7 @@ describe("pictures read ahead", () => {
     for (const pose of ["walk-l-", "walk-r-", "read-", "raise-", "sit-0", "sit-happy"]) {
       expect([...seen].some((n) => n.startsWith("char/") && n.includes(pose))).toBe(true);
     }
+    for (const other of ["pop-", "fx-flame-0", "fx-flame-max-"]) expect([...seen].some((n) => n.startsWith(other))).toBe(true);
   });
 });
 

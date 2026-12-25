@@ -2,6 +2,7 @@
 # テスト用の偽エージェント。AI は使わず、herdr-core に状態（OSC 7501）を報告するだけ。
 # 使い方: fake-agent.sh [working|read|skill:<名前>|skills:<名前>|talks:<タブ>[:<秒>]|plan:<ファイル>|docs:<ファイル>[,...]|
 #                        blocked|ask|done|idle|cycle] [app]
+#   working: 編集している（office.act=edit。オフィスでは頭の上に火）
 #   read:  working と報告して、ターミナルに office.act=read のラベルを付ける（オフィスでは本棚へ行く）
 #   skill:<名前>: read に加えて office.skill=<名前>（本棚でその skill の本を読み、名前の札が出る）
 #   skills:<名前>: working（タイピング）のまま、20 秒ごとにその skill を使う（office.skill_at を変える。
@@ -10,9 +11,10 @@
 #                  始まる名前）の中のその名前のタブのエージェントへ（ほかのスペースの本物のエージェントには送らない）
 #                  hc send で話しかける。フック（mods/ai-office/hook/claude-office-act.sh）が書くのと同じラベル（office.talk・office.talk_at・
 #                  office.talk_text）を先に書くので、オフィスでは相手のところへ行って話し、戻ってくる
-#   plan:<ファイル>: working（タイピング）のまま、office.plan=<ファイル>（フックがプランモードのプランで書くのと同じラベル。
-#                  オフィスでは部屋の壁にホワイトボードが掛かり、クリックでそのファイルをマークダウンで出す）
-#   docs:<ファイル>[,<ファイル>...]: working（タイピング）のまま、office.docs=<ファイル>（改行で区切る。フックが Claude の
+#   plan:<ファイル>: プランモードでプランを書いている（office.mode=plan。オフィスでは頭の上に電球）。office.plan=<ファイル>も付ける
+#                  （フックがプランモードのプランで書くのと同じラベル。オフィスでは部屋の壁にホワイトボードが掛かり、クリックで
+#                  そのファイルをマークダウンで出す）
+#   docs:<ファイル>[,<ファイル>...]: working と同じく編集していて、office.docs=<ファイル>（改行で区切る。フックが Claude の
 #                  書いた .md で書くのと同じラベル。オフィスではホワイトボードに、その人の書いた .md として並ぶ）
 #   ask:   質問（選択肢の画面を出して、答えを受け取る。scripts/fake-question.py）、blocked: 許可待ち
 #   cycle: working → skill:herdr → read → ask → done → idle を 8 秒ずつ繰り返す
@@ -29,15 +31,16 @@ if [ "$mode" = ask ]; then
 fi
 
 report() { printf '\033]7501;state=%s:app=%s%s\033\\' "$1" "$app" "$2"; }
-# office.act と office.skill（フック mods/ai-office/hook/claude-office-act.sh と同じラベル）
-labels() { [ -n "${HC_TERMINAL_ID:-}" ] && hc label "$HC_TERMINAL_ID" "office.act=$1" "office.skill=${2:-}" >/dev/null 2>&1; }
+# office.act と office.skill と office.mode（フック mods/ai-office/hook/claude-office-act.sh と同じラベル）
+labels() { [ -n "${HC_TERMINAL_ID:-}" ] && hc label "$HC_TERMINAL_ID" "office.act=$1" "office.skill=${2:-}" "office.mode=${3:-}" >/dev/null 2>&1; }
 
 show() {
   case "$1" in
-    working) labels ""; report working ;;
+    working | docs:*) labels edit; report working ;;
+    plan:*) labels edit "" plan; report working ;;
     read) labels read; report working ;;
     skill:*) labels read "${1#skill:}"; report working ;;
-    skills:* | talks:* | plan:* | docs:*) labels ""; report working ;;
+    skills:* | talks:*) labels ""; report working ;;
     blocked) labels ""; report blocked ":kind=permission" ;;
     ask) labels ""; report blocked ":kind=question" ;;
     done) labels ""; report done ;;

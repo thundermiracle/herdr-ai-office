@@ -28,20 +28,22 @@ The `ai-office` layout is a row with a 1px `border` divider on the `canvas` back
 
 | Agent status | What its character does |
 |---|---|
-| working | Types at its laptop |
+| working, in plan mode (hook) | A light bulb blinks over its head, at its desk and in the library |
+| working, while the hook reports an edit or a command | Types with a flame on its head, a big one at max effort (the flame lasts until the next other tool or the end of the turn) |
+| working | Types at its laptop; except in plan mode, every 3 to 4 s an icon rises from the top of its head: blue for edits and green for commands (hook), a yellow spark when it isn't known, and now and then a spark or a note instead |
 | working, while the hook reports a read (Read, Grep, Glob, web search) | Walks down the hall to the library and reads a book |
 | used a skill (hook) | Hurries to the library (60 art px/s), pulls out that skill's book, reads it for 5 s and hurries back |
 | sent another agent a message with `hc send` (hook) | Hurries to the receiver, they talk in turns for 4.8 s (its tag shows the first 14 characters of the message, theirs "…"), then it hurries back |
 | blocked | Raises a hand behind its chair: "?" for a question, "!" for permission |
 | not reported yet (starting, or stopped at a check before it starts) | Stands behind its chair; after 3 s without a report, raises a hand with a "!" |
-| done (finished while you weren't looking) | A "✓" at its desk |
+| done (finished while you weren't looking) | A "✓" at its desk, with confetti for 2 s when it finishes |
 | idle | Wanders inside its room |
 
 Walking is 14 art px/s. Frames step on one timer: 4 fps while the window is active, 2 fps behind other windows, 8 fps while
-someone is running. Each AI has its own look (Claude Code: an orange jacket; Codex: a teal jacket and headphones; any other agent: a
+someone is running or confetti is flying. Each AI has its own look (Claude Code: an orange jacket; Codex: a teal jacket and headphones; any other agent: a
 purple jacket). Hair and accessories tell the model (opus: dark brown hair, glasses, a tie; sonnet: brown hair, also when the model
 is unknown; haiku: blond hair, a green leaf; fable: lilac hair, a star pin; Codex: black hair). A headband tells the effort (low:
-none; medium: blue; high: white; xhigh: red; max: red, with flames on both sides while working). The Legend button shows all of it.
+none; medium: blue; high: white; xhigh: red; max: red, and a bigger flame). The Legend button shows all of it.
 
 Clicks:
 
@@ -64,7 +66,9 @@ Hovering a character, its laptop or its desk nameplate lights all three and show
 on screen stay lit. Keys: ⌘. closes a peeked terminal (Esc goes to the agent), and ⌘⇧. opens the last agent opened from the office
 again (it does nothing while something is shown over the office). `herdr-app do ai-office.toasts-off` and `toasts-on` switch the
 toasts, `lang-en`, `lang-ja` and `lang-auto` pick the language, and `sky-<weather or time>` tries out the window. The sky follows the sun's height at the chosen city (night, twilight, dawn,
-day, dusk), with that city's landmark in the view; the weather (clear, cloudy, fog, rain, snow, thunderstorm) comes from Open-Meteo
+day, dusk), with that city's landmark in the view, and so does the light in the rooms: a patch of light falls from each window onto the
+floor (weaker under clouds), and the walls and floors darken from dusk to dawn, with the desk lamp on and a warm glow around whoever
+is at a desk; the weather (clear, cloudy, fog, rain, snow, thunderstorm) comes from Open-Meteo
 every 15 minutes while the office is visible.
 
 ## Built from
@@ -102,8 +106,8 @@ every 15 minutes while the office is visible.
   .md files named in terminal labels, and themes in `~/.config/herdr-app/ai-office-themes/<name>/`.
 - **The Claude Code hook** `mods/ai-office/hook/claude-office-act.sh` (with `md-writes.jq` beside it): registered in
   `~/.claude/settings.json` for PreToolUse (matcher `*`), UserPromptSubmit, Stop and SessionEnd as `sh "<path>"` by
-  `hook/register.sh add`. It writes terminal labels with `hc label`: `office.act` (read, edit, run), `office.skill` and
-  `office.skill_at`, `office.plan`, `office.docs` (up to 8 project .md files and 4 in temp folders), `office.talk`,
+  `hook/register.sh add`. It writes terminal labels with `hc label`: `office.act` (read, edit, run), `office.mode`
+  (`plan` in plan mode), `office.skill` and `office.skill_at`, `office.plan`, `office.docs` (up to 8 project .md files and 4 in temp folders), `office.talk`,
   `office.talk_at`, `office.talk_text`, `office.heard`, `office.heard_at`, `office.heard_text`. It runs only inside Herdr's
   terminals (`HC_TERMINAL_ID`) and takes 30–40 ms a call.
 - **Art:** every PNG is original, drawn as character grids by `scripts/build-art.py` and written at 4×, 6× and 8×. A theme is a
@@ -116,7 +120,7 @@ every 15 minutes while the office is visible.
   `bash ~/.config/herdr-app/mods/ai-office/hook/register.sh add`, then tell them to restart running Claude Code sessions. It needs
   `~/.claude/settings.json` (`{}` is enough). Register the copy under `~/.config/herdr-app/mods/`, not a clone, so moving or
   deleting the clone doesn't break it. Without the hook, rooms, characters, typing, raised hands and ✓ still work; library trips,
-  skills, whiteboards and talking don't.
+  flames, light bulbs, skills, whiteboards and talking don't.
 - If the mods are renamed on install, also rename the `mods/ai-office/...` paths inside them (images, icons, themes) and the
   `ai-office-*` names `ai-office` opens.
 - To update, when the person asks for an update, replace `layouts/ai-office.json` and every `mods/ai-office*` folder in place
@@ -127,8 +131,8 @@ every 15 minutes while the office is visible.
 - Mods can't play animated GIF or WebP and can't import across mod folders. Keep the frame timer at 4 fps: 6 fps costs about 15%
   CPU in a side column. Herdr's CPU is about 5–8% while the office shows, about 1% while hidden.
 - Herdr reads a picture the first time it's drawn and draws nothing until it has, so a character vanishes for a frame on each
-  pose it hasn't shown yet. On every render, draw every pose of the looks and headbands in the office (and the hands and flame)
-  in an invisible 1 px box.
+  pose it hasn't shown yet. On every render, draw every pose of the looks and headbands in the office (and the hands, the flames,
+  the light bulb, the icons, the lamp and the glows) in an invisible 1 px box.
 - There is no `Intl` in mods, so time zones and summer time (US, EU and Australian rules) are computed by hand.
 - `setShared` re-renders every mod; `herdr-app check` runs with empty shared state (so it renders English).
 - A Herdr zoom other than 1 blurs the art. Only tested on macOS. Sub-agents (`hc run` terminals without a pane) aren't shown.
@@ -142,6 +146,9 @@ every 15 minutes while the office is visible.
 - Clicking a character focuses its terminal; with "Terminal: hidden", it shows the terminal over the office, ⌘. closes it and ⌘⇧.
   opens it again.
 - A working agent types, a blocked one raises a hand with "?" or "!", and one that finished unseen shows ✓.
-- With the hook registered and Claude Code restarted, a Read sends its character to the library, writing a .md file hangs a
+- Icons rise from the head of whoever types, and `herdr-app do ai-office.sky-night` darkens the rooms except around the people at their
+  desks (`sky-auto` goes back).
+- With the hook registered and Claude Code restarted, a Read sends its character to the library, an Edit sets its head on
+  fire, plan mode shows a light bulb, writing a .md file hangs a
   whiteboard in its room, and `hc send` makes it walk over and talk.
 - Theme switches between Modern and Japanese, the globe between English and 日本語, and the clock changes the city and the sky.
